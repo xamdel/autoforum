@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { salvageRejectedPublishReply } from "../src/agents/runner.ts";
+import { finalAssistantReply, salvageRejectedPublishReply } from "../src/agents/runner.ts";
 
 test("a rejected structured reply salvages its prose instead of a later status message", () => {
   const salvaged = salvageRejectedPublishReply([
@@ -31,8 +31,17 @@ test("a rejected structured reply salvages its prose instead of a later status m
   assert.deepEqual(salvaged.objects, []);
 });
 
-test("ordinary assistant text cannot be mistaken for an accepted forum reply", () => {
-  assert.equal(salvageRejectedPublishReply([
-    { role: "assistant", content: [{ type: "text", text: "I have published my reply." }] },
-  ]), null);
+test("ordinary final assistant text is accepted when the model skips the publication tool", () => {
+  assert.deepEqual(finalAssistantReply([
+    { role: "assistant", content: [{ type: "text", text: "A useful ordinary response." }] },
+  ]), { body: "A useful ordinary response.", excerpts: [], objects: [] });
+});
+
+test("ordinary final text marks unavailable local attachments instead of publishing broken references", () => {
+  const reply = finalAssistantReply([
+    { role: "assistant", content: [{ type: "text", text: "Finding: [[new:geometry]]." }] },
+  ]);
+  assert.ok(reply);
+  assert.match(reply.body, /\[attachment unavailable: geometry\]/);
+  assert.match(reply.body, /returned prose without a structured `publish_reply` call/);
 });

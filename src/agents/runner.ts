@@ -29,8 +29,6 @@ import { parseAgentProfile } from "./profiles.ts";
 import type { EnqueueAgentTurns } from "./turns.ts";
 
 const MAX_TOOL_CALLS = 80;
-const MAX_MODEL_STEPS = 30;
-const MAX_OUTPUT_TOKENS = 32_000;
 const TURN_TIMEOUT_MS = 15 * 60 * 1_000;
 const STOP_POLL_MS = 750;
 const SOURCE_TOOL_LIMIT = 16_000;
@@ -152,6 +150,33 @@ export function salvageRejectedPublishReply(messages: readonly unknown[]): Omit<
     : "";
   const warning = `> **Autoforum attachment warning:** The prose was published, but its structured attachments were not created because \`publish_reply\` validation failed (${excerptCount} excerpt${excerptCount === 1 ? "" : "s"}, ${objectCount} discourse object${objectCount === 1 ? "" : "s"}).${referenceNote}`;
   return { body: `${body}\n\n---\n\n${warning}`, excerpts: [], objects: [] };
+}
+
+/** Accept a model's ordinary final response when it did not use the publication tool. */
+export function finalAssistantReply(messages: readonly unknown[]): Omit<PublishInput, "replyTo"> | null {
+  const message = [...messages].reverse().find((item) => (
+    typeof item === "object" && item !== null && (item as { role?: string }).role === "assistant"
+  )) as { content?: unknown } | undefined;
+  if (!message || !Array.isArray(message.content)) return null;
+  const text = message.content
+    .filter((block): block is { type: "text"; text: string } => (
+      typeof block === "object" && block !== null
+      && (block as { type?: string }).type === "text"
+      && typeof (block as { text?: unknown }).text === "string"
+    ))
+    .map((block) => block.text)
+    .join("\n\n");
+  const parsed = publishInputSchema.shape.body.safeParse(text);
+  if (!parsed.success) return null;
+  const unavailableKeys = new Set<string>();
+  const body = parsed.data.replace(/\[\[new:([^\[\]]+)\]\]/g, (_match, key: string) => {
+    unavailableKeys.add(key);
+    return `[attachment unavailable: ${key}]`;
+  });
+  const warning = unavailableKeys.size
+    ? `\n\n---\n\n> **Autoforum attachment warning:** ${unavailableKeys.size} local attachment reference${unavailableKeys.size === 1 ? " was" : "s were"} unavailable because the model returned prose without a structured \`publish_reply\` call.`
+    : "";
+  return { body: body + warning, excerpts: [], objects: [] };
 }
 
 function usageFrom(messages: readonly unknown[]) {
@@ -424,19 +449,9 @@ async function executeTurn(
       sessionManager: SessionManager.inMemory(process.cwd()),
       settingsManager,
     }));
-    let modelSteps = 0;
-    let outputTokens = 0;
-    let limitError: string | null = null;
     const unsubscribe = session.subscribe((event) => {
       const entry = eventForLog(event);
       if (entry) log(agentLog, "agent.event", { turnId: turn!.id, ...entry });
-      if (event.type === "message_end" && event.message.role === "assistant") {
-        modelSteps += 1;
-        outputTokens += event.message.usage.output;
-        if (modelSteps > MAX_MODEL_STEPS) limitError = "model_step_limit_reached";
-        if (outputTokens > MAX_OUTPUT_TOKENS) limitError = "output_token_limit_reached";
-        if (limitError) abort();
-      }
     });
     function abort(): void {
       void session?.abort().catch((error) => log(agentLog, "agent.abort_failed", {
@@ -467,17 +482,17 @@ async function executeTurn(
       await finishStopped(database, turn.id);
       return;
     }
-    if (limitError) throw new Error(limitError);
     if (timedOut) throw new Error("turn_timeout");
     if (jobSignal.aborted) throw new Error("queue_job_aborted");
     const messages = session.state.messages;
-    const salvaged = salvageRejectedPublishReply(messages);
     const selectedDraft = draft as Omit<PublishInput, "replyTo"> | null;
-    if (!selectedDraft && !salvaged) throw new Error("publish_reply_not_accepted");
-    const publicationWarning = selectedDraft ? null : "publish_reply_attachments_rejected";
+    const salvaged = selectedDraft ? null : salvageRejectedPublishReply(messages);
+    const finalText = selectedDraft || salvaged ? null : finalAssistantReply(messages);
+    if (!selectedDraft && !salvaged && !finalText) throw new Error("publish_reply_not_accepted");
+    const publicationWarning = salvaged ? "publish_reply_attachments_rejected" : null;
     const finalPost: PublishInput = selectedDraft
       ? { ...selectedDraft, replyTo: formatAddress("post", turn.triggerLocalId) }
-      : { ...salvaged!, replyTo: formatAddress("post", turn.triggerLocalId) };
+      : { ...(salvaged ?? finalText!), replyTo: formatAddress("post", turn.triggerLocalId) };
     const accounting = usageFrom(messages);
     accounting.usage.input += searchAccounting.input;
     accounting.usage.output += searchAccounting.output;
@@ -513,7 +528,13 @@ async function executeTurn(
     } finally {
       client.release();
     }
-    log(agentLog, "agent.completed", { turnId: turn.id, publicationWarning, messages, ...accounting });
+    log(agentLog, "agent.completed", {
+      turnId: turn.id,
+      replySource: selectedDraft ? "publish_reply" : salvaged ? "salvaged_publish_reply" : "assistant_text",
+      publicationWarning,
+      messages,
+      ...accounting,
+    });
   } catch (error) {
     if (turn) {
       if (await stopWasRequested(database, turn.id).catch(() => false)) await finishStopped(database, turn.id);

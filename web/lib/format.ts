@@ -68,8 +68,6 @@ const MESSAGES: Record<string, string> = {
   sandbox_image_outdated: "The sandbox image is out of date. Run npm run sandbox:build, then try again.",
   scribe_returned_no_text: "The Scribe finished without writing a reply.",
   tool_call_limit_reached: "The Scribe reached its tool-call limit for one reply.",
-  model_step_limit_reached: "The Scribe reached its step limit for one reply.",
-  output_token_limit_reached: "The Scribe reached its output limit for one reply.",
   chatgpt_not_connected: "Connect ChatGPT under Agents → Model access, then try again.",
   chatgpt_sign_in_expired: "The ChatGPT connection has expired. Connect it again under Agents → Model access.",
   claude_code_ended_without_a_result: "Claude Code ended without returning a reply.",
