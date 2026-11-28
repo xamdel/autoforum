@@ -5,7 +5,7 @@ import {
   api, encodeAddress,
   type AddressPreview, type AgentRecord, type AgentRunnerStatus, type AgentTurn, type Backlink, type BrowserSession, type ChatMessage,
   type ChatgptAccess, type ClaudeCodeAccess, type Conversation, type McpCredential, type Member, type ModelApiKeyProvider, type Project, type SandboxStatus, type SearchHit, type Source,
-  type ModelCatalogEntry, type SourceExcerpt, type Subforum, type ThreadDetail, type ThreadSummary, type User, type WorkspaceEntry, type WorkspaceFile,
+  type ModelCatalogEntry, type ResearchObjective, type SourceExcerpt, type Subforum, type ThreadDetail, type ThreadSummary, type User, type WorkspaceEntry, type WorkspaceFile,
   type ServiceAccessStatus,
 } from "../lib/api.ts";
 import { useQuery } from "../lib/query.ts";
@@ -23,6 +23,7 @@ export const keys = {
   credentials: (userId: number) => `credentials/${userId}`,
   project: (id: number) => `p${id}/`,
   members: (id: number) => `p${id}/members`,
+  objectives: (id: number) => `p${id}/objectives`,
   subforums: (id: number) => `p${id}/subforums`,
   threads: (id: number) => `p${id}/threads`,
   thread: (id: number, threadId: number) => `p${id}/thread/${threadId}`,
@@ -49,6 +50,9 @@ export const useProjects = () => useQuery(keys.projects, () => api<{ projects: P
 
 export const useMembers = (id: number | null) =>
   useQuery(id ? keys.members(id) : null, () => api<{ members: Member[] }>(`/projects/${id}/members`).then((result) => result.members));
+
+export const useObjectives = (id: number) =>
+  useQuery(keys.objectives(id), () => api<{ objectives: ResearchObjective[] }>(`/projects/${id}/objectives`).then((result) => result.objectives));
 
 export const useSubforums = (id: number) =>
   useQuery(keys.subforums(id), () => api<{ subforums: Subforum[] }>(`/projects/${id}/subforums`).then((result) => result.subforums));

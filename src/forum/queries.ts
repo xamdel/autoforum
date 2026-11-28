@@ -42,7 +42,10 @@ export async function searchForum(database: AppDatabase, projectId: number, quer
          from post where project_id = $1 and to_tsvector('english', body) @@ plainto_tsquery('english', $2)
        union all
        select kind, local_id, label, left(body, 500), created_at
-         from discourse_object where project_id = $1 and to_tsvector('english', coalesce(body, '')) @@ plainto_tsquery('english', $2)
+         from discourse_object where project_id = $1 and to_tsvector('english', coalesce(label, '') || ' ' || coalesce(body, '')) @@ plainto_tsquery('english', $2)
+       union all
+       select 'objective', local_id, label, left(body, 500), created_at
+         from research_objective where project_id = $1 and to_tsvector('english', coalesce(label, '') || ' ' || body) @@ plainto_tsquery('english', $2)
        union all
        select 'source', local_id, title, locator, created_at
          from source where project_id = $1 and to_tsvector('english', title || ' ' || locator) @@ plainto_tsquery('english', $2)

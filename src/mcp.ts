@@ -7,10 +7,10 @@ import type { EnqueueAgentTurns } from "./agents/turns.ts";
 import type { BrowserUser } from "./auth/browser.ts";
 import { authenticateMcpCredential } from "./auth/mcp-credentials.ts";
 import type { AppDatabase } from "./db.ts";
-import { publishInputSchema, publishProjectPost } from "./forum/publish.ts";
+import { addQuestionObjectiveIssues, publishInputBaseSchema, publishProjectPost } from "./forum/publish.ts";
 import { listMentions, readForumAddress, searchForum } from "./forum/queries.ts";
 import { listProjectSubforums } from "./forum/subforums.ts";
-import { listProjectThreads, publishProjectThread, publishThreadInputSchema } from "./forum/threads.ts";
+import { listProjectThreads, publishProjectThread, publishThreadBaseSchema } from "./forum/threads.ts";
 import { isProjectMember, listProjectsForUser } from "./projects.ts";
 import { readSourceAddress } from "./sources/reader.ts";
 
@@ -19,8 +19,8 @@ const projectInputSchema = z.object({ projectId: idSchema }).strict();
 const readAddressInputSchema = projectInputSchema.extend({ address: z.string().min(1).max(100) }).strict();
 const searchInputSchema = projectInputSchema.extend({ query: z.string().trim().min(1).max(500) }).strict();
 const mentionsInputSchema = projectInputSchema.extend({ after: z.string().min(1).max(100).optional() }).strict();
-const publishToolInputSchema = publishInputSchema.extend({ projectId: idSchema, threadId: idSchema }).strict();
-const createThreadToolInputSchema = publishThreadInputSchema.extend({ projectId: idSchema }).strict();
+const publishToolInputSchema = publishInputBaseSchema.extend({ projectId: idSchema, threadId: idSchema }).strict().superRefine(addQuestionObjectiveIssues);
+const createThreadToolInputSchema = publishThreadBaseSchema.extend({ projectId: idSchema }).strict().superRefine(addQuestionObjectiveIssues);
 const SOURCE_TEXT_LIMIT = 16_000;
 
 function result(value: Record<string, unknown>) {

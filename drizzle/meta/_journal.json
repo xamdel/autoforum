@@ -29,6 +29,13 @@
       "when": 1795273647141,
       "tag": "0003_skinny_bill_hollister",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1795873911813,
+      "tag": "0004_soft_bill_hollister",
+      "breakpoints": true
     }
   ]
 }

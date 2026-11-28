@@ -1,12 +1,21 @@
 import { Hono } from "hono";
+import type { PoolClient } from "pg";
 import { z } from "zod";
 
 import { addDefaultAgentsToProject, ensureDefaultAgentUsers } from "./agents/profiles.ts";
 import { setProjectTurnLimit, type EnqueueAgentTurns } from "./agents/turns.ts";
 import { hasExactBrowserOrigin, readBrowserUser } from "./auth/browser.ts";
 import type { AppDatabase } from "./db.ts";
+import { formatAddress, reserveProjectAddresses } from "./forum/addresses.ts";
 
-const createProjectInput = z.object({ name: z.string().trim().min(1).max(100) }).strict();
+const researchObjectiveInput = z.object({
+  label: z.string().trim().max(200).nullable().optional(),
+  body: z.string().trim().min(1).max(100_000),
+}).strict();
+const createProjectInput = z.object({
+  name: z.string().trim().min(1).max(100),
+  objectives: z.array(researchObjectiveInput).max(20).default([]),
+}).strict();
 const addMemberInput = z.object({ userId: z.number().int().positive() }).strict();
 const updateMemberInput = z.object({ canEditWorkspace: z.boolean() }).strict();
 const scribeSelection = z.object({
@@ -27,6 +36,28 @@ function projectId(value: string): number | null {
 
 function isUniqueViolation(error: unknown): boolean {
   return typeof error === "object" && error !== null && "code" in error && error.code === "23505";
+}
+
+async function insertResearchObjectives(
+  client: PoolClient,
+  id: number,
+  userId: number,
+  objectives: z.infer<typeof researchObjectiveInput>[],
+) {
+  if (!objectives.length) return [];
+  const firstLocalId = await reserveProjectAddresses(client, id, objectives.length);
+  const created = [];
+  for (const [offset, objective] of objectives.entries()) {
+    const localId = firstLocalId + offset;
+    const result = await client.query(
+      `insert into research_objective (project_id, local_id, label, body, created_by_user_id)
+       values ($1, $2, $3, $4, $5)
+       returning row_id as id, local_id as "localId", label, body, created_at as "createdAt"`,
+      [id, localId, objective.label?.trim() || null, objective.body, userId],
+    );
+    created.push({ ...result.rows[0], address: formatAddress("objective", localId) });
+  }
+  return created;
 }
 
 export async function isProjectMember(
@@ -117,12 +148,65 @@ export function createProjectRoutes(
         "insert into subforum (project_id, name) values ($1, 'General')",
         [project.id],
       );
+      await insertResearchObjectives(client, project.id, actor.id, input.data.objectives);
       await addDefaultAgentsToProject(client, project.id);
       await client.query("commit");
       return context.json({ project }, 201);
     } catch (error) {
       await client.query("rollback").catch(() => undefined);
       if (isUniqueViolation(error)) return context.json({ error: "project_name_conflict" }, 409);
+      throw error;
+    } finally {
+      client.release();
+    }
+  });
+
+  routes.get("/:id/objectives", async (context) => {
+    const actor = await readBrowserUser(context, database);
+    if (!actor) return context.json({ error: "unauthenticated" }, 401);
+    const id = projectId(context.req.param("id"));
+    if (!id) return context.json({ error: "invalid_id" }, 400);
+    if (!await isProjectMember(database, actor.id, id)) {
+      return context.json({ error: "project_not_found" }, 404);
+    }
+    const result = await database.pool.query(
+      `select objective.row_id as id, objective.local_id as "localId", objective.label,
+              objective.body, creator.handle as creator, objective.created_at as "createdAt"
+         from research_objective objective
+         join forum_user creator on creator.row_id = objective.created_by_user_id
+        where objective.project_id = $1
+        order by objective.local_id`,
+      [id],
+    );
+    return context.json({
+      objectives: result.rows.map((objective) => ({
+        ...objective,
+        address: formatAddress("objective", objective.localId),
+      })),
+    });
+  });
+
+  routes.post("/:id/objectives", async (context) => {
+    if (!hasExactBrowserOrigin(context)) return context.json({ error: "invalid_origin" }, 403);
+    const actor = await readBrowserUser(context, database);
+    if (!actor) return context.json({ error: "unauthenticated" }, 401);
+    if (!actor.isOwner) return context.json({ error: "owner_required" }, 403);
+    const id = projectId(context.req.param("id"));
+    if (!id) return context.json({ error: "invalid_id" }, 400);
+    const input = researchObjectiveInput.safeParse(await context.req.json().catch(() => null));
+    if (!input.success) return context.json({ error: "invalid_input" }, 400);
+
+    const client = await database.pool.connect();
+    try {
+      await client.query("begin");
+      const [objective] = await insertResearchObjectives(client, id, actor.id, [input.data]);
+      await client.query("commit");
+      return context.json({ objective: { ...objective, creator: actor.handle } }, 201);
+    } catch (error) {
+      await client.query("rollback").catch(() => undefined);
+      if (error instanceof Error && error.message === "project_not_found") {
+        return context.json({ error: error.message }, 404);
+      }
       throw error;
     } finally {
       client.release();

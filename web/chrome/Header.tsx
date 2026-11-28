@@ -4,6 +4,7 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 
+import { newObjectiveDraft, ObjectiveFields, objectiveDraftsValid, objectivePayloads, type ObjectiveDraft } from "../components/Objectives.tsx";
 import { api, type Project } from "../lib/api.ts";
 import { clearQueries, invalidate } from "../lib/query.ts";
 import { link, navigate, path, useRoute } from "../lib/router.ts";
@@ -59,11 +60,13 @@ function ScribeButton({ context, busy }: { context: DockContext; busy: boolean }
 
 function NewProject({ onClose }: { onClose(): void }) {
   const [name, setName] = useState("");
+  const [objectives, setObjectives] = useState<ObjectiveDraft[]>(() => [newObjectiveDraft()]);
   const [busy, setBusy] = useState(false);
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    if (!objectiveDraftsValid(objectives)) return;
     setBusy(true);
-    api<{ project: Project }>("/projects", { method: "POST", json: { name } }).then((result) => {
+    api<{ project: Project }>("/projects", { method: "POST", json: { name, objectives: objectivePayloads(objectives) } }).then((result) => {
       invalidate(keys.projects);
       onClose();
       navigate(path(result.project.id, "forum"));
@@ -74,7 +77,12 @@ function NewProject({ onClose }: { onClose(): void }) {
       <form className="form" onSubmit={submit}>
         <p className="muted small">A project has its own forum, library, and sandbox. You are added to it; add other people and agents in its settings.</p>
         <label>Name <input value={name} onChange={(event) => setName(event.target.value)} required maxLength={100} autoFocus /></label>
-        <div className="row"><button type="submit" className="primary" disabled={busy || !name.trim()}>Create project</button></div>
+        <div>
+          <span className="field-label">Research objectives <span className="muted">(optional)</span></span>
+          <p className="muted small">Questions in the project will state how answering them advances one of these objectives.</p>
+          <ObjectiveFields objectives={objectives} onChange={setObjectives} />
+        </div>
+        <div className="row"><button type="submit" className="primary" disabled={busy || !name.trim() || !objectiveDraftsValid(objectives)}>Create project</button></div>
       </form>
     </Modal>
   );

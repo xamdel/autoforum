@@ -9,7 +9,7 @@ import { openDockView } from "../state/dock.ts";
 import { Markdown, Reference } from "./Markdown.tsx";
 import { AddressChip, Badge, icons, KindIcon, Time } from "./ui.tsx";
 
-const RELATION_WORDS: Record<string, string> = { supports: "supports", opposes: "opposes", tests: "tests", implements: "implements" };
+const RELATION_WORDS: Record<string, string> = { supports: "supports", opposes: "opposes", tests: "tests", implements: "implements", advances: "advances" };
 
 export function jsonText(value: unknown, limit = 6_000): string {
   const rendered = JSON.stringify(value, null, 2) ?? "null";

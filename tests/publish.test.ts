@@ -12,8 +12,46 @@ test("question objects cover both exploratory and specifically testable research
     "How should we understand the role of representation in scientific discovery?",
     "Does method A reduce median attachment error below method B on the fixed 100-item set?",
   ]) {
-    assert.equal(publishInputSchema.safeParse(post({ key: "research_question", kind: "question", body })).success, true);
+    assert.equal(publishInputSchema.safeParse({
+      body: "A forum post",
+      excerpts: [],
+      objects: [
+        { key: "research_question", kind: "question", body },
+        {
+          key: "question_relevance",
+          kind: "relation",
+          body: "Answering this resolves an uncertainty central to the objective.",
+          relationType: "advances",
+          subjects: ["new:research_question"],
+          objects: ["objective:1"],
+        },
+      ],
+    }).success, true);
   }
+});
+
+test("every new question states how it advances a research objective", () => {
+  assert.equal(publishInputSchema.safeParse(post({
+    key: "question",
+    kind: "question",
+    body: "What should we investigate?",
+  })).success, false);
+  assert.equal(publishInputSchema.safeParse({
+    body: "A forum post",
+    excerpts: [],
+    objects: [
+      { key: "question", kind: "question", body: "What should we investigate?" },
+      { key: "relevance", kind: "relation", relationType: "advances", subjects: ["new:question"], objects: ["objective:1"] },
+    ],
+  }).success, false);
+  assert.equal(publishInputSchema.safeParse(post({
+    key: "relevance",
+    kind: "relation",
+    body: "This would clarify the objective.",
+    relationType: "advances",
+    subjects: ["claim:2"],
+    objects: ["objective:1"],
+  })).success, false);
 });
 
 test("the publishing tool describes the sandbox proposal capability", () => {

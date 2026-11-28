@@ -15,6 +15,13 @@ svg { flex: none; vertical-align: -0.18em; }
 /* ------------------------------------------------------------------ Controls */
 
 .form .smart-textarea { margin-top: 0.25rem; font-variant: normal; letter-spacing: normal; }
+.field-label { display: block; font-family: var(--display); font-size: 0.82rem; font-variant: small-caps; letter-spacing: 0.05em; }
+.objective-fields { display: flex; flex-direction: column; gap: 0.55rem; margin-top: 0.4rem; }
+.objective-field { position: relative; margin: 0; padding: 0.55rem 0.7rem 0.7rem; border: 1px solid var(--stone); border-radius: var(--radius); }
+.objective-field legend { display: flex; align-items: center; gap: 0.4rem; padding: 0 0.25rem; color: var(--muted); font-family: var(--display); font-size: 0.76rem; font-variant: small-caps; letter-spacing: 0.05em; }
+.objective-field label + label { margin-top: 0.45rem; }
+.objective-field textarea { resize: vertical; }
+.objective-add { align-self: flex-start; }
 
 /* A searchable model catalog. Kept anchored to its field instead of using the browser's detached datalist UI. */
 .model-picker { position: relative; width: 100%; margin-top: 0.25rem; font-variant: normal; letter-spacing: normal; }
@@ -58,6 +65,7 @@ svg { flex: none; vertical-align: -0.18em; }
 /* What a record is: an icon in its kind's colour. */
 .kind-icon { display: inline-flex; color: var(--muted); }
 .kind-question { color: var(--lapis); }
+.kind-objective { color: var(--tyrian); }
 .kind-claim { color: var(--pompeii); }
 .kind-evidence { color: var(--verdigris); }
 .kind-proposal, .kind-result { color: var(--ochre); }
@@ -101,6 +109,7 @@ a.ref:hover, button.ref:hover { border-color: var(--gold); background: #fffaf0; 
 .ref-evidence { color: var(--verdigris); }
 .ref-proposal, .ref-result { color: var(--ochre); }
 .ref-thread, .ref-post, .ref-source, .ref-excerpt, .ref-rel { color: var(--ink-soft); }
+.ref-objective { color: var(--tyrian); }
 .ref.pending { border-style: dashed; border-color: var(--gold); color: var(--muted); background: var(--gold-soft); }
 .excerpt-citation { color: var(--muted); }
 .excerpt-source { color: var(--ink-soft); font-size: 0.92em; text-decoration-color: var(--stone-dark); }

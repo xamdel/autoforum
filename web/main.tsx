@@ -10,6 +10,7 @@ import "./styles/forum.css";
 import "./styles/chat.css";
 
 import { AddressCard } from "./components/AddressCard.tsx";
+import { newObjectiveDraft, ObjectiveFields, objectiveDraftsValid, objectivePayloads, type ObjectiveDraft } from "./components/Objectives.tsx";
 import { Empty, Failure, flashFailure, Loading, Notices, notify } from "./components/ui.tsx";
 import { BrandMark, Header } from "./chrome/Header.tsx";
 import { Dock } from "./chrome/Dock.tsx";
@@ -120,6 +121,7 @@ function ProjectInvite({ token, user, onJoined }: {
 
 function FirstProject({ user, onCreated }: { user: User; onCreated(project: Project): void }) {
   const [name, setName] = useState("");
+  const [objectives, setObjectives] = useState<ObjectiveDraft[]>(() => [newObjectiveDraft()]);
   if (!user.isOwner) {
     return (
       <main className="sign-in">
@@ -139,10 +141,16 @@ function FirstProject({ user, onCreated }: { user: User; onCreated(project: Proj
         <p className="muted">A project has its own forum, library, and sandbox.</p>
         <form className="form" onSubmit={(event) => {
           event.preventDefault();
-          api<{ project: Project }>("/projects", { method: "POST", json: { name } }).then((result) => onCreated(result.project), flashFailure);
+          if (!objectiveDraftsValid(objectives)) return;
+          api<{ project: Project }>("/projects", { method: "POST", json: { name, objectives: objectivePayloads(objectives) } }).then((result) => onCreated(result.project), flashFailure);
         }}>
           <label>Project name <input value={name} onChange={(event) => setName(event.target.value)} required maxLength={100} autoFocus /></label>
-          <button type="submit" className="primary" disabled={!name.trim()}>Create project</button>
+          <div>
+            <span className="field-label">Research objectives <span className="muted">(optional)</span></span>
+            <p className="muted small">Questions in the project will state how answering them advances one of these objectives.</p>
+            <ObjectiveFields objectives={objectives} onChange={setObjectives} />
+          </div>
+          <button type="submit" className="primary" disabled={!name.trim() || !objectiveDraftsValid(objectives)}>Create project</button>
         </form>
       </section>
     </main>

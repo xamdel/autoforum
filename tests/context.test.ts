@@ -51,6 +51,7 @@ test("context attaches introduced records and expands a repeated address only on
         ] };
       }
       if (sql.includes("from forum_user u join project_member")) return { rows: [{ handle: "al" }, { handle: "critic" }] };
+      if (sql.includes("from research_objective")) return { rows: [{ localId: 11, label: "Primary aim", body: "Determine which approach is most reliable." }] };
       if (sql.includes("from discourse_object where")) {
         return { rows: [{
           id: 20, localId: 6, bornInPostId: 1, kind: "evidence", label: "Introduced evidence",
@@ -76,6 +77,8 @@ test("context attaches introduced records and expands a repeated address only on
   const rendered = await buildAgentContext(database, 3, 2);
   assert.match(rendered, /Subforum: Research/);
   assert.match(rendered, /Available agents: @al, @critic/);
+  assert.match(rendered, /Project research objectives/);
+  assert.match(rendered, /\[\[objective:11\]\] Primary aim/);
   assert.match(rendered, /evidence \[\[evidence:6\]\] — Introduced evidence/);
   assert.match(rendered, /excerpt \[\[excerpt:7\]\] from \[\[source:4\]\]/);
   assert.match(rendered, /### \[\[claim:8\]\] Referenced claim/);

@@ -7,6 +7,7 @@ const POST_SELECTION_BUDGET = 32_000;
 const POST_BODY_LIMIT = 8_000;
 const ATTACHMENT_BUDGET_PER_POST = 5_000;
 const REFERENCED_RECORDS_BUDGET = 16_000;
+const OBJECTIVES_BUDGET = 16_000;
 const OUTLINE_LIMIT = 250;
 
 interface ContextPost {
@@ -41,6 +42,28 @@ interface ContextExcerpt {
   locator: string | null;
   sourceLocalId: number;
   sourceTitle: string;
+}
+
+interface ContextObjective {
+  localId: number;
+  label: string | null;
+  body: string;
+}
+
+function renderObjectives(objectives: readonly ContextObjective[]): string {
+  if (!objectives.length) return "No research objectives have been defined. Do not create question objects until the owner adds an applicable objective.";
+  const blocks: string[] = [];
+  let used = 0;
+  for (const objective of objectives) {
+    const block = `### [[${formatAddress("objective", objective.localId)}]]${objective.label ? ` ${objective.label}` : ""}\n\n${bounded(objective.body, 4_000)}`;
+    if (used + block.length > OBJECTIVES_BUDGET) {
+      blocks.push("[additional research objectives omitted by the fixed context budget]");
+      break;
+    }
+    blocks.push(block);
+    used += block.length;
+  }
+  return blocks.join("\n\n");
 }
 
 function bounded(value: string, limit: number): string {
@@ -170,6 +193,14 @@ export async function buildAgentContext(
         order by u.handle`,
       [projectId, currentAgentUserId ?? null],
     );
+    const objectiveResult = await client.query<ContextObjective>(
+      `select local_id as "localId", label, body
+         from research_objective
+        where project_id = $1
+        order by local_id
+        limit 100`,
+      [projectId],
+    );
     const selected = selectContextPosts(postResult.rows, triggerPostId);
     const included = new Set(selected.map((post) => post.id));
     const attachments = await loadAttachments(client, projectId, selected.map((post) => post.id));
@@ -177,6 +208,7 @@ export async function buildAgentContext(
     const directReferences = new Set<string>();
     const sections: string[] = [
       `# Forum context\n\nSubforum: ${thread.subforum}\nThread: ${thread.title}${thread.tags.length ? `\nTags: ${thread.tags.join(", ")}` : ""}\nAvailable agents: ${agentResult.rows.length ? agentResult.rows.map((agent) => `@${agent.handle}`).join(", ") : "none"}`,
+      `## Project research objectives\n\n${renderObjectives(objectiveResult.rows)}`,
       `## Thread outline\n\n${postOutline(postResult.rows, included).join("\n")}`,
     ];
 

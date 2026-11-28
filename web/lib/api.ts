@@ -76,6 +76,16 @@ export interface Member {
   ownerHandle?: string | null;
 }
 
+export interface ResearchObjective {
+  id: number;
+  localId: number;
+  address: string;
+  label: string | null;
+  body: string;
+  creator: string;
+  createdAt: string;
+}
+
 export interface BrowserSession {
   id: number;
   userId: number;
@@ -145,7 +155,7 @@ export interface Post {
 }
 
 export type ObjectKind = "question" | "claim" | "evidence" | "proposal" | "relation";
-export type RelationType = "supports" | "opposes" | "tests" | "implements";
+export type RelationType = "supports" | "opposes" | "tests" | "implements" | "advances";
 
 export interface DiscourseObject {
   id: number;

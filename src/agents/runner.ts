@@ -15,9 +15,9 @@ import { z } from "zod";
 import type { AppDatabase } from "../db.ts";
 import type { AgentLog } from "../logging/agents.ts";
 import { formatAddress, parseAddress, previewAddress } from "../forum/addresses.ts";
-import { publishInputSchema, publishPost, validatePublishPost, type PublishInput } from "../forum/publish.ts";
+import { addQuestionObjectiveIssues, publishInputBaseSchema, publishInputSchema, publishPost, validatePublishPost, type PublishInput } from "../forum/publish.ts";
 import { searchForum } from "../forum/queries.ts";
-import { publishProjectThread, publishThreadInputSchema } from "../forum/threads.ts";
+import { publishProjectThread, publishThreadBaseSchema } from "../forum/threads.ts";
 import { piModelRuntime } from "../model-adapters/pi.ts";
 import { agentSystemPrompt } from "../prompts.ts";
 import type { startQueue } from "../queue.ts";
@@ -50,11 +50,11 @@ interface ClaimedTurn {
   profile: unknown;
 }
 
-const agentReplySchema = publishInputSchema.omit({ replyTo: true });
+const agentReplySchema = publishInputBaseSchema.omit({ replyTo: true }).superRefine(addQuestionObjectiveIssues);
 const agentReplyTypeBox = Type.Unsafe<z.infer<typeof agentReplySchema>>(
   z.toJSONSchema(agentReplySchema, { target: "draft-2020-12", io: "input", unrepresentable: "throw" }),
 );
-const agentThreadSchema = publishThreadInputSchema.omit({ subforumId: true });
+const agentThreadSchema = publishThreadBaseSchema.omit({ subforumId: true }).superRefine(addQuestionObjectiveIssues);
 const agentThreadTypeBox = Type.Unsafe<z.infer<typeof agentThreadSchema>>(
   z.toJSONSchema(agentThreadSchema, { target: "draft-2020-12", io: "input", unrepresentable: "throw" }),
 );

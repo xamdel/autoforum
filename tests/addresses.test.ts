@@ -20,6 +20,7 @@ function fixture() {
       }
       if (sql.startsWith("select * from excerpt")) return { rows: values[1] === 7 ? [{ row_id: 70, local_id: 7, source_id: 4, born_in_post_id: 50 }] : [] };
       if (sql.startsWith("select * from source")) return { rows: values[1] === 4 ? [{ row_id: 40, local_id: 4, title: "Source" }] : [] };
+      if (sql.startsWith("select * from research_objective")) return { rows: values[1] === 10 ? [{ row_id: 100, local_id: 10, label: "Objective", body: "Aim" }] : [] };
       if (sql.startsWith("select * from result")) return { rows: values[1] === 8 ? [{ row_id: 80, local_id: 8, thread_id: 9, outputs: { loss: 1 } }] : [] };
       if (sql.includes("outputs -> $3 as value")) {
         assert.match(sql, /thread_id/);
@@ -62,6 +63,7 @@ test("a resolved address says which thread shows it and which post introduced it
   assert.deepEqual(await place("result:8"), { threadId: 9, postId: null, postAddress: null });
   assert.deepEqual(await place("result:8#loss"), { threadId: 9, postId: null, postAddress: null });
   assert.deepEqual(await place("source:4"), { threadId: null, postId: null, postAddress: null });
+  assert.deepEqual(await place("objective:10"), { threadId: null, postId: null, postAddress: null });
 });
 
 test("an address that does not resolve, or a project the reader is not in, is not found", async () => {

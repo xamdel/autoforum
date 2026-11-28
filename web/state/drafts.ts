@@ -17,6 +17,9 @@ export interface DraftObject {
   relationType: RelationType;
   subjects: string;
   objects: string;
+  /** A question's required connection to a durable project objective. */
+  objective: string;
+  relevance: string;
 }
 
 export interface DraftExcerpt {

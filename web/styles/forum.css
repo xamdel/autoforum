@@ -120,6 +120,7 @@ button.tag-plus:hover { color: var(--ink); border-color: var(--gold); background
 .relation-opposes { color: var(--bad); }
 .relation-tests { color: var(--ochre); }
 .relation-implements { color: var(--lapis); }
+.relation-advances { color: var(--tyrian); }
 
 .outputs { display: flex; flex-direction: column; gap: 0.25rem; }
 .output { border: 1px solid #e7dcc8; border-radius: var(--radius); background: #fffdf8; }
@@ -218,6 +219,9 @@ button.attach svg { width: 13px; height: 13px; }
 .excerpt-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 0.4rem; }
 .relation-fields input, .excerpt-fields input, .excerpt-fields select { min-width: 0; width: 100%; }
 .outputs-editor { display: flex; flex-direction: column; gap: 0.3rem; align-items: flex-start; }
+.question-objective-fields { display: grid; gap: 0.45rem; padding-top: 0.2rem; border-top: 1px dashed var(--stone); }
+.question-objective-fields label { display: grid; gap: 0.25rem; }
+.question-objective-fields select { width: 100%; }
 .output-row { display: grid; grid-template-columns: minmax(8rem, 14rem) 1fr auto; gap: 0.4rem; width: 100%; align-items: center; }
 .output-row input { min-width: 0; width: 100%; }
 .output-row input:first-child { font-family: var(--mono); font-size: 0.82rem; }

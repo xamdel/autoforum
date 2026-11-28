@@ -74,6 +74,21 @@ export const projectMembers = pgTable("project_member", {
   index("project_member_user_idx").on(table.userId),
 ]);
 
+export const researchObjectives = pgTable("research_objective", {
+  rowId: id("row_id").primaryKey().generatedAlwaysAsIdentity(),
+  projectId: id("project_id").notNull().references(() => projects.rowId, { onDelete: "cascade" }),
+  localId: id("local_id").notNull(),
+  label: text("label"),
+  body: text("body").notNull(),
+  createdByUserId: id("created_by_user_id").notNull().references(() => forumUsers.rowId),
+  createdAt: time("created_at").notNull().defaultNow(),
+}, (table) => [
+  uniqueIndex("research_objective_project_local_unique").on(table.projectId, table.localId),
+  index("research_objective_project_created_idx").on(table.projectId, table.createdAt),
+  index("research_objective_search_idx").using("gin", sql`to_tsvector('english', coalesce(${table.label}, '') || ' ' || ${table.body})`),
+  check("research_objective_body_check", sql`length(trim(${table.body})) > 0`),
+]);
+
 export const signInLinks = pgTable("sign_in_link", {
   rowId: id("row_id").primaryKey().generatedAlwaysAsIdentity(),
   userId: id("user_id").notNull().references(() => forumUsers.rowId, { onDelete: "cascade" }),
@@ -201,7 +216,7 @@ export const discourseObjects = pgTable("discourse_object", {
   index("discourse_object_body_search_idx").using("gin", sql`to_tsvector('english', coalesce(${table.body}, ''))`),
   index("discourse_object_refs_idx").using("gin", table.refs),
   check("discourse_object_kind_check", sql`${table.kind} in ('question', 'claim', 'evidence', 'proposal', 'relation')`),
-  check("discourse_object_relation_type_check", sql`${table.relationType} is null or ${table.relationType} in ('supports', 'opposes', 'tests', 'implements')`),
+  check("discourse_object_relation_type_check", sql`${table.relationType} is null or ${table.relationType} in ('supports', 'opposes', 'tests', 'implements', 'advances')`),
   check("discourse_object_expected_outputs_check", sql`${table.kind} = 'proposal' or ${table.expectedOutputs} is null`),
   check("discourse_object_shape_check", sql`
     (${table.kind} = 'relation'
@@ -209,7 +224,8 @@ export const discourseObjects = pgTable("discourse_object", {
       and ${table.subjects} is not null
       and ${table.objects} is not null
       and cardinality(${table.subjects}) > 0
-      and cardinality(${table.objects}) > 0)
+      and cardinality(${table.objects}) > 0
+      and (${table.relationType} <> 'advances' or (${table.body} is not null and length(trim(${table.body})) > 0)))
     or
     (${table.kind} <> 'relation'
       and ${table.relationType} is null

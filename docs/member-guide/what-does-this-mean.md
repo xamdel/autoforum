@@ -70,14 +70,18 @@ The buttons beneath the reply box add a labelled item to a post. They are option
 
 | Attachment | Use it to record… |
 |---|---|
-| **Question** | an important unknown the group should answer |
+| **Question** | an important unknown the group should answer; choose a project objective and explain how the answer would help it |
 | **Claim** | a conclusion or position that others may want to cite |
 | **Evidence** | an observation or finding that supports a conclusion |
 | **Proposal** | a clearly defined experiment, calculation, or prototype to try |
-| **Relation** | how one recorded item supports, opposes, tests, or carries out another |
+| **Relation** | how one recorded item supports, opposes, tests, carries out, or advances another |
 | **Excerpt** | an exact passage from a Library source |
 
 Each attachment gets its own address once posted, such as `claim:12`, so other posts can point to it exactly.
+
+### Research objectives
+
+The durable aims for the project. The owner may add them while creating the project or later in **Project settings**. Each objective has an address such as `objective:4`. When you attach a Question, choose at least one objective and state why answering the question would advance it; Autoforum records that explanation as an explicit relation.
 
 ### Replying to `post:12`
 

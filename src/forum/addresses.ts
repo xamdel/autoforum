@@ -1,7 +1,7 @@
 import type { PoolClient } from "pg";
 
 export const addressPrefixes = [
-  "thread", "post", "source", "excerpt", "result",
+  "thread", "post", "source", "excerpt", "result", "objective",
   "question", "claim", "evidence", "proposal", "rel",
 ] as const;
 
@@ -26,7 +26,7 @@ export interface AddressPreview {
   };
 }
 
-const addressPattern = /^(thread|post|source|excerpt|result|question|claim|evidence|proposal|rel):([1-9]\d*)(?:#([a-z][a-z0-9_-]{0,63}))?$/;
+const addressPattern = /^(thread|post|source|excerpt|result|objective|question|claim|evidence|proposal|rel):([1-9]\d*)(?:#([a-z][a-z0-9_-]{0,63}))?$/;
 const discourseKinds: Partial<Record<AddressPrefix, string>> = {
   question: "question",
   claim: "claim",
@@ -40,6 +40,7 @@ const tables: Partial<Record<AddressPrefix, string>> = {
   source: "source",
   excerpt: "excerpt",
   result: "result",
+  objective: "research_objective",
   question: "discourse_object",
   claim: "discourse_object",
   evidence: "discourse_object",
@@ -192,7 +193,7 @@ export async function placeAddress(
   record: Record<string, unknown>,
 ): Promise<AddressPlace> {
   const nowhere = { threadId: null, postId: null, postAddress: null };
-  if (prefix === "source") return nowhere;
+  if (prefix === "source" || prefix === "objective") return nowhere;
   if (prefix === "thread") return { ...nowhere, threadId: rowId(record.row_id) };
   if (prefix === "result") return { ...nowhere, threadId: rowId(record.thread_id) };
   const postId = rowId(prefix === "post" ? record.row_id : record.born_in_post_id);
@@ -297,6 +298,21 @@ export async function previewAddress(
       content: `${row.authors.length ? `${row.authors.join(", ")} · ` : ""}${row.locator}`,
       truncated: false,
     } : null;
+  }
+
+  if (parsed.prefix === "objective") {
+    const result = await client.query<{ label: string | null; body: string }>(
+      `select label, body from research_objective where project_id = $1 and local_id = $2`,
+      [projectId, parsed.localId],
+    );
+    const row = result.rows[0];
+    if (!row) return null;
+    return {
+      address: canonical,
+      kind: parsed.prefix,
+      heading: row.label || "Research objective",
+      ...bounded(row.body, maxCharacters),
+    };
   }
 
   if (parsed.prefix === "excerpt") {

@@ -6,14 +6,65 @@ import { useEffect, useState, type FormEvent } from "react";
 import "../styles/agents.css";
 
 import { api, type User } from "../lib/api.ts";
+import { Markdown } from "../components/Markdown.tsx";
 import { exactTime } from "../lib/format.ts";
 import { invalidate } from "../lib/query.ts";
 import { link } from "../lib/router.ts";
-import { Avatar, Badge, ConfirmButton, copyText, flash, flashFailure, icons, Switch, Time, Who } from "../components/ui.tsx";
+import { AddressChip, Avatar, Badge, ConfirmButton, copyText, flash, flashFailure, icons, Switch, Time, Who } from "../components/ui.tsx";
 import { useProject } from "../state/project.tsx";
-import { keys, useSessions, useUsers } from "../state/queries.ts";
+import { keys, useObjectives, useSessions, useUsers } from "../state/queries.ts";
 
 const HANDLE = "[a-z][a-z0-9_\\-]{1,31}";
+
+function ResearchObjectives() {
+  const { projectId, isOwner } = useProject();
+  const objectives = useObjectives(projectId);
+  const [label, setLabel] = useState("");
+  const [body, setBody] = useState("");
+  const [saving, setSaving] = useState(false);
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!body.trim()) return;
+    setSaving(true);
+    api(`/projects/${projectId}/objectives`, {
+      method: "POST",
+      json: { label: label.trim() || null, body: body.trim() },
+    }).then(() => {
+      setLabel("");
+      setBody("");
+      invalidate(keys.objectives(projectId));
+      flash("Research objective added", "ok");
+    }, flashFailure).finally(() => setSaving(false));
+  };
+  return (
+    <section className="settings-objectives">
+      <h2>Research objectives</h2>
+      <p className="muted small">The durable aims that organize this project. Every new research question must explain how answering it advances at least one objective.</p>
+      {objectives.data?.length ? (
+        <div className="objective-list">
+          {objectives.data.map((objective) => (
+            <article className="card objective-card" key={objective.id}>
+              <div className="row">
+                <AddressChip address={objective.address} />
+                <strong>{objective.label || "Research objective"}</strong>
+                <span className="muted small push">added by @{objective.creator} <Time at={objective.createdAt} /></span>
+              </div>
+              <Markdown text={objective.body} />
+            </article>
+          ))}
+        </div>
+      ) : <p className="muted small">No research objectives yet.</p>}
+      {isOwner ? (
+        <form className="form card objective-form" onSubmit={submit}>
+          <h3>Add an objective</h3>
+          <label>Short title <input value={label} onChange={(event) => setLabel(event.target.value)} maxLength={200} placeholder="Optional" /></label>
+          <label>Objective <textarea rows={3} value={body} onChange={(event) => setBody(event.target.value)} required maxLength={100_000} placeholder="What should this research ultimately accomplish?" /></label>
+          <div className="row"><button type="submit" className="primary" disabled={saving || !body.trim()}>{saving ? "Adding…" : `${icons.plus} Add objective`}</button></div>
+        </form>
+      ) : null}
+    </section>
+  );
+}
 
 function Members() {
   const { projectId, project, isOwner, members } = useProject();
@@ -230,6 +281,7 @@ export default function Settings() {
       <p className="muted small">
         Project <button type="button" className="address-chip" title="Copy the project's public identifier" onClick={() => void copyText(project.publicId)}>{project.publicId}</button> · created <Time at={project.createdAt} />
       </p>
+      <ResearchObjectives />
       <AgentAllowances />
       <Members />
       {isOwner ? <People /> : null}

@@ -8,13 +8,14 @@ import type { AppDatabase } from "../db.ts";
 import { isProjectMember } from "../projects.ts";
 import { listThreadResults } from "./results.ts";
 import { formatAddress, parseAddress, reserveProjectAddresses } from "./addresses.ts";
-import { publishInputSchema, publishPost, type PublishPostResult } from "./publish.ts";
+import { addQuestionObjectiveIssues, publishInputBaseSchema, publishPost, type PublishPostResult } from "./publish.ts";
 
-export const publishThreadInputSchema = publishInputSchema.omit({ replyTo: true }).extend({
+export const publishThreadBaseSchema = publishInputBaseSchema.omit({ replyTo: true }).extend({
   subforumId: z.number().int().positive(),
   title: z.string().trim().min(1).max(240),
   tags: z.array(z.string().trim().min(1).max(40)).max(20).default([]),
 }).strict();
+export const publishThreadInputSchema = publishThreadBaseSchema.superRefine(addQuestionObjectiveIssues);
 export type PublishThreadInput = z.infer<typeof publishThreadInputSchema>;
 
 export interface PublishThreadResult extends PublishPostResult {
@@ -156,7 +157,7 @@ export function createThreadRoutes(database: AppDatabase, enqueueTurns: EnqueueA
         turnIds: published.turnIds,
       }, 201);
     } catch (error) {
-      if (error instanceof Error && /^(invalid_|unknown_|address_|source_|reply_|object_|relation_|duplicate_|expected_|thread_|subforum_|project_)/.test(error.message)) {
+      if (error instanceof Error && /^(invalid_|unknown_|address_|source_|reply_|object_|question_|relation_|duplicate_|expected_|thread_|subforum_|project_)/.test(error.message)) {
         const status = error.message === "project_not_found" ? 404 : 400;
         return context.json({ error: error.message }, status);
       }

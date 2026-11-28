@@ -5,7 +5,7 @@
 
 import { useState, type FormEvent, type RefObject } from "react";
 
-import { api, type ObjectKind, type PublishInput, type PublishObject, type RelationType, type Source } from "../lib/api.ts";
+import { api, type ObjectKind, type PublishInput, type PublishObject, type RelationType, type ResearchObjective, type Source } from "../lib/api.ts";
 import { invalidate } from "../lib/query.ts";
 import { navigate, path } from "../lib/router.ts";
 import { Markdown, plainLine, Reference } from "../components/Markdown.tsx";
@@ -13,7 +13,7 @@ import { SmartTextarea, type Suggestion } from "../components/SmartTextarea.tsx"
 import { flash, flashFailure, icons, KindIcon } from "../components/ui.tsx";
 import { emptyReply, nextKey, useReplyDraft, type DraftExcerpt, type DraftObject, type ReplyDraft } from "../state/drafts.ts";
 import { useProject } from "../state/project.tsx";
-import { keys, useSources } from "../state/queries.ts";
+import { keys, useObjectives, useSources } from "../state/queries.ts";
 
 const KINDS: Array<{ kind: ObjectKind; label: string; prefix: string; hint: string; placeholder: string }> = [
   { kind: "question", label: "Question", prefix: "q", hint: "An unknown that organizes the discussion", placeholder: "What is not known yet?" },
@@ -22,7 +22,7 @@ const KINDS: Array<{ kind: ObjectKind; label: string; prefix: string; hint: stri
   { kind: "proposal", label: "Proposal", prefix: "p", hint: "A request to run a sandbox experiment or build a prototype that yields results", placeholder: "What should the Scribe build or run in the sandbox, and what results should it produce?" },
   { kind: "relation", label: "Relation", prefix: "r", hint: "How one record bears on another", placeholder: "Why (optional)" },
 ];
-const RELATIONS: RelationType[] = ["supports", "opposes", "tests", "implements"];
+const RELATIONS: RelationType[] = ["supports", "opposes", "tests", "implements", "advances"];
 const OUTPUT_KEY = /^[a-z][a-z0-9_-]{0,63}$/;
 
 const endpoints = (text: string) => [...new Set(text.split(/[\s,]+/).map((part) => part.replace(/^\[\[|\]\]$/g, "").trim()).filter(Boolean))];
@@ -32,9 +32,12 @@ function problem(draft: ReplyDraft): string | null {
   for (const object of draft.objects) {
     if (object.kind === "relation") {
       if (!endpoints(object.subjects).length || !endpoints(object.objects).length) return `The relation ${object.key} needs at least one address on each side.`;
+      if (object.relationType === "advances" && !object.body.trim()) return `The advances relation ${object.key} needs a relevance statement.`;
       continue;
     }
     if (!object.body.trim()) return `The ${object.kind} ${object.key} needs text.`;
+    if (object.kind === "question" && !(object.objective ?? "").trim()) return `Choose a research objective for the question ${object.key}.`;
+    if (object.kind === "question" && !(object.relevance ?? "").trim()) return `Explain how answering the question ${object.key} will advance its research objective.`;
     for (const output of object.outputs) {
       if (!OUTPUT_KEY.test(output.key)) return `"${output.key || "(empty)"}" is not a valid output key: lowercase letters, digits, "-" and "_", starting with a letter.`;
     }
@@ -48,25 +51,52 @@ function problem(draft: ReplyDraft): string | null {
 }
 
 function payload(draft: ReplyDraft): PublishInput {
+  const used = new Set([...draft.objects, ...draft.excerpts].map((item) => item.key));
+  const objects: PublishObject[] = [];
+  const relevanceKey = (questionKey: string) => {
+    const base = `adv_${questionKey}`.slice(0, 28);
+    for (let index = 0; ; index += 1) {
+      const candidate = index ? `${base}_${index}`.slice(0, 32) : base;
+      if (!used.has(candidate)) {
+        used.add(candidate);
+        return candidate;
+      }
+    }
+  };
+  for (const object of draft.objects) {
+    if (object.kind === "relation") {
+      objects.push({ key: object.key, kind: "relation", label: object.label.trim() || null, body: object.body.trim() || null, relationType: object.relationType, subjects: endpoints(object.subjects), objects: endpoints(object.objects) });
+      continue;
+    }
+    objects.push({
+      key: object.key,
+      kind: object.kind,
+      label: object.label.trim() || null,
+      body: object.body,
+      ...(object.kind === "proposal" && object.outputs.length
+        ? { expectedOutputs: Object.fromEntries(object.outputs.map((output) => [output.key, output.note.trim() || "unspecified"])) }
+        : {}),
+    });
+    if (object.kind === "question") {
+      objects.push({
+        key: relevanceKey(object.key),
+        kind: "relation",
+        body: object.relevance.trim(),
+        relationType: "advances",
+        subjects: [`new:${object.key}`],
+        objects: [object.objective],
+      });
+    }
+  }
   return {
     body: draft.body,
     replyTo: draft.replyTo,
     excerpts: draft.excerpts.map((excerpt) => ({ key: excerpt.key, source: excerpt.source, content: excerpt.content, locator: excerpt.locator.trim() || null })),
-    objects: draft.objects.map((object): PublishObject => object.kind === "relation"
-      ? { key: object.key, kind: "relation", label: object.label.trim() || null, body: object.body.trim() || null, relationType: object.relationType, subjects: endpoints(object.subjects), objects: endpoints(object.objects) }
-      : {
-          key: object.key,
-          kind: object.kind,
-          label: object.label.trim() || null,
-          body: object.body,
-          ...(object.kind === "proposal" && object.outputs.length
-            ? { expectedOutputs: Object.fromEntries(object.outputs.map((output) => [output.key, output.note.trim() || "unspecified"])) }
-            : {}),
-        }),
+    objects,
   };
 }
 
-function ObjectEditor({ object, onChange, onRemove, onCite }: { object: DraftObject; onChange(next: DraftObject): void; onRemove(): void; onCite(): void }) {
+function ObjectEditor({ object, objectives, projectId, onChange, onRemove, onCite }: { object: DraftObject; objectives: ResearchObjective[]; projectId: number; onChange(next: DraftObject): void; onRemove(): void; onCite(): void }) {
   const meta = KINDS.find((each) => each.kind === object.kind)!;
   const set = (patch: Partial<DraftObject>) => onChange({ ...object, ...patch });
   return (
@@ -88,6 +118,21 @@ function ObjectEditor({ object, onChange, onRemove, onCite }: { object: DraftObj
         <input aria-label="Label" value={object.label} onChange={(event) => set({ label: event.target.value })} maxLength={200} placeholder="Short label (optional)" />
       )}
       <textarea aria-label={`${meta.label} text`} rows={object.kind === "relation" ? 1 : 3} value={object.body} onChange={(event) => set({ body: event.target.value })} placeholder={meta.placeholder} />
+      {object.kind === "question" ? (
+        <div className="question-objective-fields">
+          {objectives.length ? (
+            <label>Research objective
+              <select value={object.objective ?? ""} onChange={(event) => set({ objective: event.target.value })} required>
+                <option value="">Choose an objective…</option>
+                {objectives.map((objective) => <option key={objective.id} value={objective.address}>{objective.label || objective.body.slice(0, 80)}</option>)}
+              </select>
+            </label>
+          ) : <p className="muted small">Add a research objective in <a href={path(projectId, "settings")}>project settings</a> before publishing this question.</p>}
+          <label>How answering this aids the objective
+            <textarea rows={2} value={object.relevance ?? ""} onChange={(event) => set({ relevance: event.target.value })} required maxLength={100_000} placeholder="Explain the question's relevance to the selected objective." />
+          </label>
+        </div>
+      ) : null}
       {object.kind === "proposal" ? (
         <div className="outputs-editor">
           <div className="muted small">Expected outputs: the keys a result for this proposal should carry</div>
@@ -130,6 +175,7 @@ export function Composer({ threadId, nearby, input }: { threadId: number; nearby
   const { projectId, user, isOwner, members } = useProject();
   const [draft, setDraft] = useReplyDraft(projectId, threadId);
   const sources = useSources(projectId);
+  const objectives = useObjectives(projectId);
   const [preview, setPreview] = useState(false);
   const [busy, setBusy] = useState(false);
   const agents = members.filter((member) => member.kind === "agent");
@@ -146,7 +192,7 @@ export function Composer({ threadId, nearby, input }: { threadId: number; nearby
   };
   const attach = (kind: ObjectKind, prefix: string) => setDraft({
     ...draft,
-    objects: [...draft.objects, { key: nextKey(prefix, draft), kind, label: "", body: "", outputs: [], relationType: "supports", subjects: "", objects: "" }],
+    objects: [...draft.objects, { key: nextKey(prefix, draft), kind, label: "", body: "", outputs: [], relationType: "supports", subjects: "", objects: "", objective: kind === "question" ? objectives.data?.[0]?.address ?? "" : "", relevance: "" }],
   });
   const attachExcerpt = () => setDraft({
     ...draft,
@@ -203,6 +249,8 @@ export function Composer({ threadId, nearby, input }: { threadId: number; nearby
         <ObjectEditor
           key={object.key}
           object={object}
+          objectives={objectives.data ?? []}
+          projectId={projectId}
           onCite={() => cite(object.key)}
           onChange={(next) => setDraft({ ...draft, objects: draft.objects.map((each, at) => (at === index ? next : each)) })}
           onRemove={() => setDraft({ ...draft, objects: draft.objects.filter((_each, at) => at !== index) })}
@@ -222,7 +270,7 @@ export function Composer({ threadId, nearby, input }: { threadId: number; nearby
       <div className="attach-bar" role="group" aria-label="Attach a record to this post">
         <span className="muted small">Attach</span>
         {KINDS.map((each) => (
-          <button type="button" key={each.kind} className="attach" title={each.hint} onClick={() => attach(each.kind, each.prefix)}><KindIcon kind={each.kind} /> {each.label}</button>
+          <button type="button" key={each.kind} className="attach" title={each.kind === "question" && !objectives.data?.length ? "Add a research objective in project settings first" : each.hint} disabled={each.kind === "question" && !objectives.data?.length} onClick={() => attach(each.kind, each.prefix)}><KindIcon kind={each.kind} /> {each.label}</button>
         ))}
         <button type="button" className="attach" title={sources.data?.length ? "A passage from one of the project's sources" : "Add a source in the Library first"} disabled={!sources.data?.length} onClick={attachExcerpt}><KindIcon kind="excerpt" /> Excerpt</button>
       </div>

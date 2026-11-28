@@ -37,7 +37,7 @@ const questionObjectSchema = z.object({
   ...objectBase,
   kind: z.literal("question"),
   body: objectBodySchema,
-}).strict().describe("An addressable research question worth pursuing independently. It may be broad and exploratory or precise and specifically testable. Cite other records in body when useful.");
+}).strict().describe("An addressable research question worth pursuing independently. Every question introduced in a reply must be the subject of at least one advances relation whose object is a project objective and whose body explains how answering the question aids that objective.");
 const claimObjectSchema = z.object({
   ...objectBase,
   kind: z.literal("claim"),
@@ -55,13 +55,13 @@ const proposalObjectSchema = z.object({
   expectedOutputs: expectedOutputsSchema.nullable().optional(),
 }).strict().describe("A concrete request for owner-reviewed Scribe implementation in the project sandbox that will publish addressable results. A large experiment may be one proposal when its stages answer one primary question and use the same experimental runner, configuration format, result format, and measurements. Name each substantial stage and explain its purpose, inputs, procedure, outputs, dependencies, and approximate run or paid-call count. Mark it as required now or possible follow-up work. Separate stages that ask different questions or judge success differently, even when they reuse code. State any choice the owner must make instead of leaving it as a vague example or optional detail. expectedOutputs names the exact result fields the experiment should produce.");
 const relationEndpointSchema = z.string().max(100).regex(
-  /^(?:new:[a-z][a-z0-9_-]{0,31}|(?:thread|post|source|excerpt|question|claim|evidence|proposal|rel):[1-9]\d*|result:[1-9]\d*(?:#[a-z][a-z0-9_-]{0,63})?)$/,
+  /^(?:new:[a-z][a-z0-9_-]{0,31}|(?:thread|post|source|excerpt|objective|question|claim|evidence|proposal|rel):[1-9]\d*|result:[1-9]\d*(?:#[a-z][a-z0-9_-]{0,63})?)$/,
   "Use a canonical address such as claim:42, or new:key for an item introduced by this reply.",
 ).describe("An existing canonical address such as claim:42, or new:key for an excerpt or discourse object introduced by this reply.");
 const relationObjectShape = {
   ...objectBase,
   body: z.string().trim().max(100_000).nullable().optional(),
-  relationType: z.enum(["supports", "opposes", "tests", "implements"]),
+  relationType: z.enum(["supports", "opposes", "tests", "implements", "advances"]),
   subjects: z.array(relationEndpointSchema).min(1).max(100),
   objects: z.array(relationEndpointSchema).min(1).max(100),
 };
@@ -83,12 +83,48 @@ const canonicalObjectSchema = z.discriminatedUnion("kind", [
 const objectSchema = z.union([canonicalObjectSchema, relationAliasObjectSchema]).transform((object) =>
   object.kind === "rel" ? { ...object, kind: "relation" as const } : object,
 );
-export const publishInputSchema = z.object({
+export const publishInputBaseSchema = z.object({
   body: z.string().trim().min(1).max(100_000),
   replyTo: z.string().max(100).nullable().optional(),
   excerpts: z.array(excerptSchema).max(50).default([]),
   objects: z.array(objectSchema).max(50).default([]),
 }).strict();
+
+export function addQuestionObjectiveIssues(
+  input: z.infer<typeof publishInputBaseSchema>,
+  context: z.RefinementCtx,
+): void {
+  const objectsByKey = new Map(input.objects.map((object) => [object.key, object]));
+  const coveredQuestions = new Set<string>();
+  input.objects.forEach((object, index) => {
+    if (object.kind !== "relation" || object.relationType !== "advances") return;
+    if (!object.body?.trim()) {
+      context.addIssue({ code: "custom", path: ["objects", index, "body"], message: "An advances relation requires a relevance statement." });
+    }
+    for (const subject of object.subjects) {
+      if (subject.startsWith("new:")) {
+        const key = subject.slice(4);
+        if (objectsByKey.get(key)?.kind !== "question") {
+          context.addIssue({ code: "custom", path: ["objects", index, "subjects"], message: "An advances relation must have question subjects." });
+        } else {
+          coveredQuestions.add(key);
+        }
+      } else if (!/^question:[1-9]\d*$/.test(subject)) {
+        context.addIssue({ code: "custom", path: ["objects", index, "subjects"], message: "An advances relation must have question subjects." });
+      }
+    }
+    if (object.objects.some((address) => !/^objective:[1-9]\d*$/.test(address))) {
+      context.addIssue({ code: "custom", path: ["objects", index, "objects"], message: "An advances relation must point to research objectives." });
+    }
+  });
+  input.objects.forEach((object, index) => {
+    if (object.kind === "question" && !coveredQuestions.has(object.key)) {
+      context.addIssue({ code: "custom", path: ["objects", index], message: "Every new question must advance at least one research objective." });
+    }
+  });
+}
+
+export const publishInputSchema = publishInputBaseSchema.superRefine(addQuestionObjectiveIssues);
 
 export type PublishInput = z.infer<typeof publishInputSchema>;
 
@@ -119,6 +155,32 @@ function validateObjectShape(object: z.infer<typeof objectSchema>): void {
   if (object.kind === "relation") {
     if (new Set(object.subjects).size !== object.subjects.length || new Set(object.objects).size !== object.objects.length) {
       throw new Error(`duplicate_relation_endpoint:${object.key}`);
+    }
+  }
+}
+
+function validateQuestionObjectiveRelations(objects: PublishInput["objects"]): void {
+  const objectsByKey = new Map(objects.map((object) => [object.key, object]));
+  const coveredQuestions = new Set<string>();
+  for (const object of objects) {
+    if (object.kind !== "relation" || object.relationType !== "advances") continue;
+    if (!object.body?.trim()) throw new Error(`relation_advances_body_required:${object.key}`);
+    for (const subject of object.subjects) {
+      if (subject.startsWith("new:")) {
+        const key = subject.slice(4);
+        if (objectsByKey.get(key)?.kind !== "question") throw new Error(`relation_advances_question_required:${object.key}`);
+        coveredQuestions.add(key);
+      } else if (!/^question:[1-9]\d*$/.test(subject)) {
+        throw new Error(`relation_advances_question_required:${object.key}`);
+      }
+    }
+    if (object.objects.some((address) => !/^objective:[1-9]\d*$/.test(address))) {
+      throw new Error(`relation_advances_objective_required:${object.key}`);
+    }
+  }
+  for (const object of objects) {
+    if (object.kind === "question" && !coveredQuestions.has(object.key)) {
+      throw new Error(`question_objective_required:${object.key}`);
     }
   }
 }
@@ -169,6 +231,7 @@ export async function validatePublishPost(client: PoolClient, input: PublishPost
   const keys = [...input.post.excerpts, ...input.post.objects].map((item) => item.key);
   if (new Set(keys).size !== keys.length) throw new Error("duplicate_local_key");
   const localKeys = new Set(keys);
+  validateQuestionObjectiveRelations(input.post.objects);
   const canonical = new Set<string>();
   collectPublishReferences(input.post.body, localKeys, canonical);
   for (const object of input.post.objects) {
@@ -333,7 +396,7 @@ export function createPublishRoutes(database: AppDatabase, enqueueTurns: Enqueue
       );
       return context.json({ post: published.post, created: published.created, turnIds: published.turnIds }, 201);
     } catch (error) {
-      if (error instanceof Error && /^(invalid_|unknown_|address_|source_|reply_|object_|relation_|duplicate_|expected_|thread_)/.test(error.message)) {
+      if (error instanceof Error && /^(invalid_|unknown_|address_|source_|reply_|object_|question_|relation_|duplicate_|expected_|thread_)/.test(error.message)) {
         const status = error.message === "thread_not_found" ? 404 : 400;
         return context.json({ error: error.message }, status);
       }
