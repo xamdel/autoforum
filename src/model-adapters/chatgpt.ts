@@ -2,9 +2,19 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { lazyStream, type Provider } from "@earendil-works/pi-ai";
+import {
+  lazyStream,
+  isModelType,
+  type Api,
+  type Model,
+  type ModelInputModality,
+  type Provider,
+  type RefreshModelsContext,
+  type ThinkingLevelMap,
+} from "@earendil-works/pi-ai";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { Hono } from "hono";
+import { z } from "zod";
 
 import { hasExactBrowserOrigin, readBrowserUser } from "../auth/browser.ts";
 import type { AppDatabase } from "../db.ts";
@@ -19,6 +29,21 @@ const REGISTRATION_CLIENT = "dynamic_agent_client";
 const APP_NAME = "Autoforum";
 const CALLBACK_PATH = "/api/model-access/chatgpt/callback";
 const AUTH_FILE = path.resolve(".autoforum", "secrets", "chatgpt-auth.json");
+
+const chatgptCatalogModelSchema = z.object({
+  slug: z.string().trim().min(1).max(200),
+  display_name: z.string().trim().min(1).max(200),
+  visibility: z.string().optional(),
+  supported_in_api: z.boolean().optional(),
+  context_window: z.number().int().positive(),
+  input_modalities: z.array(z.enum(["text", "image"])).min(1),
+  supported_reasoning_levels: z.array(z.object({ effort: z.string() }).passthrough()).default([]),
+}).passthrough();
+const chatgptCatalogSchema = z.object({ models: z.array(chatgptCatalogModelSchema) }).passthrough();
+
+export type ChatgptCatalogModel = z.infer<typeof chatgptCatalogModelSchema>;
+type ChatgptModel = Model<"openai-responses">;
+type LoadChatgptCatalog = (signal: AbortSignal) => Promise<ChatgptCatalogModel[]>;
 
 interface SavedChatgptAuth {
   hostId: string;
@@ -324,9 +349,65 @@ export async function signOutChatgpt(): Promise<ReturnType<typeof chatgptStatus>
   return { ...chatgptStatus(), revoked };
 }
 
-function chatgptProvider(openai: Provider): Provider {
+async function loadChatgptCatalog(signal: AbortSignal): Promise<ChatgptCatalogModel[]> {
+  const response = await fetch(`${RESOURCE}/models`, {
+    headers: { Authorization: `Bearer ${await chatgptAccessToken()}` },
+    signal,
+  });
+  if (!response.ok) throw new Error(`chatgpt_model_catalog_failed:${response.status}`);
+  const parsed = chatgptCatalogSchema.safeParse(await response.json().catch(() => null));
+  if (!parsed.success) throw new Error("chatgpt_model_catalog_invalid");
+  return parsed.data.models;
+}
+
+function thinkingLevelMap(entry: ChatgptCatalogModel): ThinkingLevelMap {
+  const supported = new Set(entry.supported_reasoning_levels.map((level) => level.effort));
+  return {
+    off: supported.has("none") ? "none" : null,
+    minimal: supported.has("minimal") ? "minimal" : supported.has("low") ? "low" : null,
+    low: supported.has("low") ? "low" : null,
+    medium: supported.has("medium") ? "medium" : null,
+    high: supported.has("high") ? "high" : null,
+    xhigh: supported.has("xhigh") ? "xhigh" : null,
+    max: supported.has("max") ? "max" : null,
+  };
+}
+
+/** Convert the plan's authoritative catalog entry while retaining Pi's protocol compatibility metadata. */
+export function chatgptCatalogModel(
+  entry: ChatgptCatalogModel,
+  openaiModels: readonly Model<Api>[],
+): ChatgptModel | null {
+  const candidates = openaiModels.filter((model): model is ChatgptModel => model.api === "openai-responses");
+  const variant = entry.slug.split("-").at(-1);
+  const template = candidates.find((model) => model.id === entry.slug)
+    ?? [...candidates].reverse().find((model) => variant && model.id.endsWith(`-${variant}`))
+    ?? candidates.find((model) => model.id === "gpt-6-sol")
+    ?? candidates.find((model) => model.reasoning);
+  if (!template) return null;
+  return {
+    ...template,
+    id: entry.slug,
+    name: entry.display_name,
+    provider: "chatgpt",
+    input: [...entry.input_modalities] as ModelInputModality[],
+    reasoning: entry.supported_reasoning_levels.length > 0,
+    thinkingLevelMap: thinkingLevelMap(entry),
+    contextWindow: entry.context_window,
+  };
+}
+
+function chatgptProvider(openai: Provider, loadCatalog: LoadChatgptCatalog): Provider {
   const asOpenAI = <Model extends { provider: string }>(model: Model) => ({ ...model, provider: "openai" });
   const withToken = async <Options,>(options: Options) => ({ ...options, apiKey: await chatgptAccessToken() });
+  const openaiModels = openai.getModels();
+  let models = openaiModels
+    .filter((model) => model.api === "openai-responses")
+    .map((model) => ({ ...model, provider: "chatgpt" }));
+  const install = (next: readonly Model<Api>[]) => {
+    models = next.map((model) => ({ ...model, provider: "chatgpt" }));
+    knownModelIds = models.map((model) => model.id);
+  };
   return {
     id: "chatgpt",
     name: "ChatGPT plan",
@@ -339,18 +420,33 @@ function chatgptProvider(openai: Provider): Provider {
           : undefined,
       },
     },
-    getModels: () => openai.getModels()
-      .filter((model) => model.api === "openai-responses")
-      .map((model) => ({ ...model, provider: "chatgpt" })),
+    getModels: () => models,
+    refreshModels: async (context: RefreshModelsContext) => {
+      const restored = context.stored?.models.filter((model): model is Model<Api> => (
+        model.provider === "chatgpt" && isModelType(model, "chat")
+      ));
+      if (restored?.length && !(await context.publish({ update: () => install(restored) }))) return;
+      if (!context.allowNetwork || context.signal.aborted) return;
+      const entries = await loadCatalog(context.signal);
+      const refreshed = entries
+        .filter((entry) => entry.visibility === "list" && entry.supported_in_api !== false)
+        .map((entry) => chatgptCatalogModel(entry, openaiModels))
+        .filter((model): model is ChatgptModel => model !== null);
+      if (!refreshed.length) throw new Error("chatgpt_model_catalog_empty");
+      await context.publish({
+        persist: { models: refreshed, checkedAt: Date.now() },
+        update: () => install(refreshed),
+      });
+    },
     stream: (model, context, options) => lazyStream(model, async () => openai.stream(asOpenAI(model) as never, context, await withToken(options) as never)),
     streamSimple: (model, context, options) => lazyStream(model, async () => openai.streamSimple(asOpenAI(model) as never, context, await withToken(options) as never)),
   };
 }
 
-export function registerChatgptProvider(runtime: ModelRuntime): void {
+export function registerChatgptProvider(runtime: ModelRuntime, loadCatalog: LoadChatgptCatalog = loadChatgptCatalog): void {
   const openai = runtime.getProvider("openai");
   if (!openai) throw new Error("pi_openai_provider_unavailable");
-  const provider = chatgptProvider(openai);
+  const provider = chatgptProvider(openai, loadCatalog);
   knownModelIds = provider.getModels().map((model) => model.id);
   runtime.registerNativeProvider(provider);
 }

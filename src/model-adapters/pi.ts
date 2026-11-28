@@ -75,8 +75,8 @@ export function piModelRuntime(): Promise<ModelRuntime> {
   }).then(async (created) => {
     registerChatgptProvider(created);
     registerNousProvider(created);
-    // Registration happens after create(), so restore Nous's cached catalog explicitly without networking.
-    await created.refresh({ providers: ["nous"], allowNetwork: false });
+    // Registration happens after create(), so restore their cached catalogs explicitly without networking.
+    await created.refresh({ providers: ["chatgpt", "nous"], allowNetwork: false });
     return created;
   });
   return runtime;

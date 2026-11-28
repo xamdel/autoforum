@@ -7,7 +7,7 @@ import test from "node:test";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 
 import { agentProfileSchema, parseAgentProfile } from "../src/agents/profiles.ts";
-import { registerChatgptProvider } from "../src/model-adapters/chatgpt.ts";
+import { chatgptCatalogModel, registerChatgptProvider, type ChatgptCatalogModel } from "../src/model-adapters/chatgpt.ts";
 import { listCatalogModels } from "../src/model-adapters/catalog.ts";
 import { claudeCodeEnvironment } from "../src/model-adapters/claude-code.ts";
 import {
@@ -43,6 +43,73 @@ test("ChatGPT plan access is a first-class Pi provider", async () => {
     assert.equal(provider?.name, "ChatGPT plan");
     assert.ok(provider?.getModels().length);
     assert.ok(provider?.getModels().every((model) => model.provider === "chatgpt"));
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+const chatgpt62Sol: ChatgptCatalogModel = {
+  slug: "gpt-6.2-sol",
+  display_name: "GPT-6.2-Sol",
+  visibility: "list",
+  supported_in_api: true,
+  context_window: 500_000,
+  input_modalities: ["text", "image"],
+  supported_reasoning_levels: ["low", "medium", "high", "xhigh", "max", "ultra"].map((effort) => ({ effort })),
+};
+
+test("ChatGPT catalog entries retain protocol metadata for newly listed plan models", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "autoforum-chatgpt-model-"));
+  try {
+    const runtime = await ModelRuntime.create({
+      authPath: path.join(directory, "auth.json"),
+      modelsPath: null,
+      refreshOnCreate: false,
+      allowModelNetwork: false,
+    });
+    const openai = runtime.getProvider("openai");
+    assert.ok(openai);
+    const model = chatgptCatalogModel(chatgpt62Sol, openai.getModels());
+    assert.ok(model);
+    assert.equal(model.id, "gpt-6.2-sol");
+    assert.equal(model.name, "GPT-6.2-Sol");
+    assert.equal(model.provider, "chatgpt");
+    assert.equal(model.api, "openai-responses");
+    assert.equal(model.contextWindow, 500_000);
+    assert.deepEqual(model.input, ["text", "image"]);
+    assert.equal(model.thinkingLevelMap?.minimal, "low");
+    assert.equal(model.thinkingLevelMap?.max, "max");
+    assert.equal(model.thinkingLevelMap?.off, null);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("ChatGPT provider refresh replaces its fallback with the authoritative plan catalog", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "autoforum-chatgpt-refresh-"));
+  try {
+    const runtime = await ModelRuntime.create({
+      authPath: path.join(directory, "auth.json"),
+      modelsPath: null,
+      refreshOnCreate: false,
+      allowModelNetwork: false,
+    });
+    registerChatgptProvider(runtime, async () => [chatgpt62Sol]);
+    const provider = runtime.getProvider("chatgpt");
+    assert.ok(provider?.refreshModels);
+    let persisted: readonly { id: string }[] = [];
+    await provider.refreshModels({
+      allowNetwork: true,
+      signal: new AbortController().signal,
+      baseUrl: provider.baseUrl,
+      async publish(publication) {
+        if (publication.persist) persisted = publication.persist.models;
+        publication.update?.();
+        return true;
+      },
+    });
+    assert.deepEqual(provider.getModels().map((model) => model.id), ["gpt-6.2-sol"]);
+    assert.deepEqual(persisted.map((model) => model.id), ["gpt-6.2-sol"]);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
