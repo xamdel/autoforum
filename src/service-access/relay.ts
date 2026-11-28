@@ -11,6 +11,7 @@ import type { ServiceAccess, ServiceGrant } from "./services.ts";
 import type { ServiceBrokerTarget } from "../sandbox/lifecycle.ts";
 
 const GRANT_HEADER = "x-autoforum-service-grant";
+const PROJECT_HEADER = "x-autoforum-service-project";
 const SERVICE_NAME = /^[a-z][a-z0-9-]{0,63}$/;
 const BLOCKED_REQUEST_HEADERS = new Set([
   "authorization",
@@ -32,6 +33,7 @@ const BLOCKED_REQUEST_HEADERS = new Set([
   "x-forwarded-host",
   "x-forwarded-proto",
   GRANT_HEADER,
+  PROJECT_HEADER,
 ]);
 const BLOCKED_RESPONSE_HEADERS = new Set([
   "connection",
@@ -49,6 +51,8 @@ export interface RunningServiceRelay {
   brokerToken: string;
   /** Keep host-initiated tunnels ready for one running project sidecar. */
   connectBroker(target: ServiceBrokerTarget): void;
+  /** Process-lifetime capability held by one project's network sidecar, never by its sandbox. */
+  projectToken(project: string): string;
   /** Loopback address used only by tests and local host checks. */
   localOrigin: string;
   stop(): Promise<void>;
@@ -116,6 +120,7 @@ async function relayRequest(
   request: http.IncomingMessage,
   response: http.ServerResponse,
   access: ServiceAccess,
+  projectForToken: (token: string) => string | undefined,
   onError?: (error: unknown) => void,
 ): Promise<void> {
   if (request.method === "CONNECT") {
@@ -123,12 +128,13 @@ async function relayRequest(
     return;
   }
   const target = serviceRequest(request);
-  const grantToken = request.headers[GRANT_HEADER];
-  if (!target || typeof grantToken !== "string") {
+  const projectToken = request.headers[PROJECT_HEADER];
+  const project = typeof projectToken === "string" ? projectForToken(projectToken) : undefined;
+  if (!target || !project) {
     replyJson(response, 403, "service_access_not_granted");
     return;
   }
-  const grant = await access.resolveGrant(grantToken, target.name);
+  const grant = await access.resolveGrant(project, target.name);
   if (!grant) {
     replyJson(response, 403, "service_access_not_granted");
     return;
@@ -176,8 +182,18 @@ export async function startServiceRelay(
     onError?: (error: unknown) => void;
   } = {},
 ): Promise<RunningServiceRelay> {
+  const projectTokens = new Map<string, string>();
+  const projectsByToken = new Map<string, string>();
+  const tokenForProject = (project: string) => {
+    const existing = projectTokens.get(project);
+    if (existing) return existing;
+    const token = randomBytes(32).toString("base64url");
+    projectTokens.set(project, token);
+    projectsByToken.set(token, project);
+    return token;
+  };
   const server = http.createServer((request, response) => {
-    void relayRequest(request, response, access, options.onError)
+    void relayRequest(request, response, access, (token) => projectsByToken.get(token), options.onError)
       .catch((error) => {
         options.onError?.(error);
         replyJson(response, 502, "service_access_upstream_failed");
@@ -265,6 +281,7 @@ export async function startServiceRelay(
       pools.set(target.project, { target, connections: new Set() });
       fillPool(target.project);
     },
+    projectToken: tokenForProject,
     localOrigin: `http://127.0.0.1:${port}`,
     stop() {
       stopping ??= (async () => {

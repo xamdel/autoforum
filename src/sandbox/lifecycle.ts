@@ -36,11 +36,9 @@ export interface ProjectSandboxIdentity {
 
 export interface SandboxServiceAccess {
   brokerToken: string;
-  routes: Array<{
-    name: string;
-    grantToken: string;
-    expiresAt: number;
-  }>;
+  projectToken: string;
+  environment: Record<string, string>;
+  serviceNames: string[];
   connectBroker?: (target: ServiceBrokerTarget) => void;
 }
 
@@ -49,6 +47,27 @@ export interface ServiceBrokerTarget {
   containerId: string;
   host: string;
   port: number;
+}
+
+// Startup reconciliation, browser lifecycle requests, and service-access changes can all touch the same
+// containers. Podman container names are unique, so serialize mutations per project instead of letting two
+// callers both observe an old container and race to create its replacement.
+const projectLifecycleOperations = new Map<string, Promise<unknown>>();
+
+async function serializeProjectLifecycle<T>(
+  project: ProjectSandboxIdentity,
+  operation: () => Promise<T>,
+): Promise<T> {
+  const previous = projectLifecycleOperations.get(project.publicId) ?? Promise.resolve();
+  const current = previous.catch(() => undefined).then(() => operation());
+  projectLifecycleOperations.set(project.publicId, current);
+  try {
+    return await current;
+  } finally {
+    if (projectLifecycleOperations.get(project.publicId) === current) {
+      projectLifecycleOperations.delete(project.publicId);
+    }
+  }
 }
 
 function dockerOptions(host = process.env.DOCKER_HOST): Docker.DockerOptions {
@@ -197,8 +216,18 @@ function configuredEnvironment(inspection: Docker.ContainerInspectInfo, name: st
   return inspection.Config.Env?.find((value) => value.startsWith(`${name}=`))?.slice(name.length + 1);
 }
 
-function serviceRoutesEnvironment(serviceAccess?: SandboxServiceAccess): string {
-  return Buffer.from(JSON.stringify(serviceAccess?.routes ?? []), "utf8").toString("base64url");
+const SERVICE_ENVIRONMENT_MANIFEST = "AUTOFORUM_SERVICE_ENVIRONMENT";
+
+function serviceEnvironment(serviceAccess?: SandboxServiceAccess): {
+  entries: Array<[string, string]>;
+  manifest: string | undefined;
+} {
+  if (!serviceAccess) return { entries: [], manifest: undefined };
+  const entries = Object.entries(serviceAccess.environment).sort(([left], [right]) => left.localeCompare(right));
+  return {
+    entries,
+    manifest: Buffer.from(JSON.stringify(entries), "utf8").toString("base64url"),
+  };
 }
 
 async function ensureProjectResources(
@@ -215,8 +244,10 @@ async function ensureProjectResources(
   ]);
   const internal = await ensureNetwork(engine, resource.internalNetwork, project, "internal-network", true);
   const egress = await ensureNetwork(engine, resource.egressNetwork, project, "egress-network", false);
-  const serviceRoutes = serviceRoutesEnvironment(serviceAccess);
   const serviceBrokerToken = serviceAccess?.brokerToken ?? "";
+  const serviceProjectToken = serviceAccess?.projectToken ?? "";
+  const serviceNames = (serviceAccess?.serviceNames ?? []).join(",");
+  const sandboxServiceEnvironment = serviceEnvironment(serviceAccess);
 
   let sidecar = await findRoleContainer(engine, project, "network");
   let applicationHostPort = "";
@@ -233,7 +264,8 @@ async function ensureProjectResources(
       || !inspection.HostConfig.PortBindings?.[SERVICE_BROKER_PORT]
       || !existingPreviewRelayToken
       || configuredEnvironment(inspection, "AUTOFORUM_SERVICE_BROKER_TOKEN") !== serviceBrokerToken
-      || configuredEnvironment(inspection, "AUTOFORUM_SERVICE_ROUTES") !== serviceRoutes) {
+      || configuredEnvironment(inspection, "AUTOFORUM_SERVICE_PROJECT_TOKEN") !== serviceProjectToken
+      || configuredEnvironment(inspection, "AUTOFORUM_SERVICE_NAMES") !== serviceNames) {
       await sidecar.remove({ force: true, v: false });
       sidecar = null;
     }
@@ -248,7 +280,8 @@ async function ensureProjectResources(
         `AUTOFORUM_PREVIEW_PORT=${SANDBOX_PREVIEW_PORT}`,
         `AUTOFORUM_PREVIEW_RELAY_TOKEN=${previewRelayToken}`,
         `AUTOFORUM_SERVICE_BROKER_TOKEN=${serviceBrokerToken}`,
-        `AUTOFORUM_SERVICE_ROUTES=${serviceRoutes}`,
+        `AUTOFORUM_SERVICE_PROJECT_TOKEN=${serviceProjectToken}`,
+        `AUTOFORUM_SERVICE_NAMES=${serviceNames}`,
       ],
       ExposedPorts: {
         [APPLICATION_RELAY_PORT]: {},
@@ -276,7 +309,10 @@ async function ensureProjectResources(
   let sandbox = await findRoleContainer(engine, project, "sandbox");
   if (sandbox) {
     const inspection = await sandbox.inspect();
-    if (inspection.Image !== image.Id || !runsWorkspaceShell(inspection)) {
+    if (inspection.Image !== image.Id
+      || !runsWorkspaceShell(inspection)
+      || (sandboxServiceEnvironment.manifest !== undefined
+        && configuredEnvironment(inspection, SERVICE_ENVIRONMENT_MANIFEST) !== sandboxServiceEnvironment.manifest)) {
       await sandbox.remove({ force: true, v: false });
       sandbox = null;
     }
@@ -295,6 +331,10 @@ async function ensureProjectResources(
         `no_proxy=localhost,127.0.0.1,::1,${resource.sidecar}`,
         `HOST=${SANDBOX_PREVIEW_HOST}`,
         `PORT=${SANDBOX_PREVIEW_PORT}`,
+        ...(sandboxServiceEnvironment.manifest === undefined ? [] : [
+          `${SERVICE_ENVIRONMENT_MANIFEST}=${sandboxServiceEnvironment.manifest}`,
+          ...sandboxServiceEnvironment.entries.map(([name, value]) => `${name}=${value}`),
+        ]),
       ],
       HostConfig: {
         NetworkMode: resource.internalNetwork,
@@ -323,40 +363,48 @@ async function startIfStopped(container: Docker.Container): Promise<void> {
 }
 
 export async function startProjectSandbox(project: ProjectSandboxIdentity, serviceAccess?: SandboxServiceAccess) {
-  const engine = createContainerEngine();
-  await engine.ping();
-  const resources = await ensureProjectResources(engine, project, serviceAccess);
-  await startIfStopped(resources.sidecar);
-  await connectServiceBroker(project, resources.sidecar, serviceAccess);
-  await startIfStopped(resources.sandbox);
-  return await projectSandboxStatus(project, engine);
+  return await serializeProjectLifecycle(project, async () => {
+    const engine = createContainerEngine();
+    await engine.ping();
+    const resources = await ensureProjectResources(engine, project, serviceAccess);
+    await startIfStopped(resources.sidecar);
+    await connectServiceBroker(project, resources.sidecar, serviceAccess);
+    await startIfStopped(resources.sandbox);
+    return await projectSandboxStatus(project, engine);
+  });
 }
 
 export async function stopProjectSandbox(project: ProjectSandboxIdentity) {
-  const engine = createContainerEngine();
-  const sandbox = await findRoleContainer(engine, project, "sandbox");
-  const sidecar = await findRoleContainer(engine, project, "network");
-  if (sandbox && (await sandbox.inspect()).State.Running) await sandbox.stop({ t: 10 });
-  if (sidecar) await sidecar.remove({ force: true, v: false });
-  return await projectSandboxStatus(project, engine);
+  return await serializeProjectLifecycle(project, async () => {
+    const engine = createContainerEngine();
+    const sandbox = await findRoleContainer(engine, project, "sandbox");
+    const sidecar = await findRoleContainer(engine, project, "network");
+    if (sandbox && (await sandbox.inspect()).State.Running) await sandbox.stop({ t: 10 });
+    if (sidecar) await sidecar.remove({ force: true, v: false });
+    return await projectSandboxStatus(project, engine);
+  });
 }
 
-/** Apply changed paid routes without starting a stopped project sandbox. */
+/** Apply changed service environment without starting a previously stopped sandbox. */
 export async function synchronizeProjectSidecar(
   project: ProjectSandboxIdentity,
   serviceAccess?: SandboxServiceAccess,
 ): Promise<void> {
-  const engine = createContainerEngine();
-  await engine.ping();
-  const sandbox = await findRoleContainer(engine, project, "sandbox");
-  if (!sandbox || !(await sandbox.inspect()).State.Running) {
-    const sidecar = await findRoleContainer(engine, project, "network");
-    if (sidecar) await sidecar.remove({ force: true, v: false });
-    return;
-  }
-  const resources = await ensureProjectResources(engine, project, serviceAccess);
-  await startIfStopped(resources.sidecar);
-  await connectServiceBroker(project, resources.sidecar, serviceAccess);
+  await serializeProjectLifecycle(project, async () => {
+    const engine = createContainerEngine();
+    await engine.ping();
+    const sandbox = await findRoleContainer(engine, project, "sandbox");
+    if (!sandbox || !(await sandbox.inspect()).State.Running) {
+      const sidecar = await findRoleContainer(engine, project, "network");
+      if (sidecar) await sidecar.remove({ force: true, v: false });
+      return;
+    }
+    const resources = await ensureProjectResources(engine, project, serviceAccess);
+    await startIfStopped(resources.sidecar);
+    await connectServiceBroker(project, resources.sidecar, serviceAccess);
+    // Environment changes replace the sandbox container. Preserve its prior running state.
+    await startIfStopped(resources.sandbox);
+  });
 }
 
 export async function getRunningProjectContainer(project: ProjectSandboxIdentity): Promise<Docker.Container> {
@@ -431,52 +479,56 @@ async function execText(container: Docker.Container, command: string[]): Promise
 }
 
 export async function resetProjectPreview(project: ProjectSandboxIdentity) {
-  const engine = createContainerEngine();
-  const sandbox = await findRoleContainer(engine, project, "sandbox");
-  if (!sandbox) return { state: "absent" as const, dirty: [], commits: [] };
-  const wasRunning = (await sandbox.inspect()).State.Running;
-  if (!wasRunning) await sandbox.start();
-  try {
-    const output = await execText(sandbox, ["sh", "-lc", "printf '%s\\n' '__STATUS__'; git -C /workspace status --porcelain=v1; printf '%s\\n' '__COMMITS__'; git -C /workspace log --oneline -n 20"]);
-    const [, afterStatus = ""] = output.split("__STATUS__\n", 2);
-    const [status = "", commits = ""] = afterStatus.split("__COMMITS__\n", 2);
-    return {
-      state: wasRunning ? "running" as const : "stopped" as const,
-      dirty: status.trim() ? status.trim().split("\n") : [],
-      commits: commits.trim() ? commits.trim().split("\n") : [],
-    };
-  } finally {
-    if (!wasRunning) await sandbox.stop({ t: 10 });
-  }
+  return await serializeProjectLifecycle(project, async () => {
+    const engine = createContainerEngine();
+    const sandbox = await findRoleContainer(engine, project, "sandbox");
+    if (!sandbox) return { state: "absent" as const, dirty: [], commits: [] };
+    const wasRunning = (await sandbox.inspect()).State.Running;
+    if (!wasRunning) await sandbox.start();
+    try {
+      const output = await execText(sandbox, ["sh", "-lc", "printf '%s\\n' '__STATUS__'; git -C /workspace status --porcelain=v1; printf '%s\\n' '__COMMITS__'; git -C /workspace log --oneline -n 20"]);
+      const [, afterStatus = ""] = output.split("__STATUS__\n", 2);
+      const [status = "", commits = ""] = afterStatus.split("__COMMITS__\n", 2);
+      return {
+        state: wasRunning ? "running" as const : "stopped" as const,
+        dirty: status.trim() ? status.trim().split("\n") : [],
+        commits: commits.trim() ? commits.trim().split("\n") : [],
+      };
+    } finally {
+      if (!wasRunning) await sandbox.stop({ t: 10 });
+    }
+  });
 }
 
 export async function resetProjectSandbox(project: ProjectSandboxIdentity) {
-  const engine = createContainerEngine();
-  const resource = projectSandboxResourceNames(project.publicId);
-  for (const role of ["sandbox", "network"]) {
-    const container = await findRoleContainer(engine, project, role);
-    if (container) await container.remove({ force: true, v: false });
-  }
-  for (const name of [resource.internalNetwork, resource.egressNetwork]) {
-    try {
-      const network = engine.getNetwork(name);
-      const inspection = await network.inspect();
-      if (inspection.Labels?.[PROJECT_LABEL] !== project.publicId) throw new Error("network_label_mismatch");
-      await network.remove();
-    } catch (error) {
-      if (!notFound(error)) throw error;
+  await serializeProjectLifecycle(project, async () => {
+    const engine = createContainerEngine();
+    const resource = projectSandboxResourceNames(project.publicId);
+    for (const role of ["sandbox", "network"]) {
+      const container = await findRoleContainer(engine, project, role);
+      if (container) await container.remove({ force: true, v: false });
     }
-  }
-  for (const name of [resource.workspaceVolume, resource.homeVolume, resource.cacheVolume]) {
-    try {
-      const volume = engine.getVolume(name);
-      const inspection = await volume.inspect();
-      if (inspection.Labels?.[PROJECT_LABEL] !== project.publicId) throw new Error("volume_label_mismatch");
-      await volume.remove({ force: true });
-    } catch (error) {
-      if (!notFound(error)) throw error;
+    for (const name of [resource.internalNetwork, resource.egressNetwork]) {
+      try {
+        const network = engine.getNetwork(name);
+        const inspection = await network.inspect();
+        if (inspection.Labels?.[PROJECT_LABEL] !== project.publicId) throw new Error("network_label_mismatch");
+        await network.remove();
+      } catch (error) {
+        if (!notFound(error)) throw error;
+      }
     }
-  }
+    for (const name of [resource.workspaceVolume, resource.homeVolume, resource.cacheVolume]) {
+      try {
+        const volume = engine.getVolume(name);
+        const inspection = await volume.inspect();
+        if (inspection.Labels?.[PROJECT_LABEL] !== project.publicId) throw new Error("volume_label_mismatch");
+        await volume.remove({ force: true });
+      } catch (error) {
+        if (!notFound(error)) throw error;
+      }
+    }
+  });
 }
 
 async function authorizedProject(
@@ -605,15 +657,18 @@ export async function reconcileSandboxes(
       const publicId = containerInfo.Labels?.[PROJECT_LABEL];
       const projectId = Number(containerInfo.Labels?.["org.autoforum.project-id"]);
       if (!publicId || counts.get(publicId) !== 1 || !Number.isSafeInteger(projectId) || projectId < 1) continue;
-      const wasRunning = containerInfo.State === "running";
       const project = { projectId, publicId };
-      const serviceConfiguration = serviceAccess(project);
-      const resources = await ensureProjectResources(engine, project, serviceConfiguration);
-      if (wasRunning) {
-        await startIfStopped(resources.sidecar);
-        await connectServiceBroker(project, resources.sidecar, serviceConfiguration);
-        await startIfStopped(resources.sandbox);
-      }
+      await serializeProjectLifecycle(project, async () => {
+        const currentSandbox = await findRoleContainer(engine, project, "sandbox");
+        const wasRunning = Boolean(currentSandbox && (await currentSandbox.inspect()).State.Running);
+        const serviceConfiguration = serviceAccess(project);
+        const resources = await ensureProjectResources(engine, project, serviceConfiguration);
+        if (wasRunning) {
+          await startIfStopped(resources.sidecar);
+          await connectServiceBroker(project, resources.sidecar, serviceConfiguration);
+          await startIfStopped(resources.sandbox);
+        }
+      });
     }
   }
   return duplicates;

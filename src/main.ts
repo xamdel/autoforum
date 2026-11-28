@@ -13,7 +13,7 @@ import { startAgentLog, type AgentLog } from "./logging/agents.ts";
 import { startSystemLog } from "./logging/system.ts";
 import { startServiceRelay, type RunningServiceRelay } from "./service-access/relay.ts";
 import { ServiceAccess } from "./service-access/services.ts";
-import { resolveModelApiKey, sandboxModelService } from "./model-adapters/pi.ts";
+import { listSandboxModelServices, resolveModelApiKey, sandboxModelService } from "./model-adapters/pi.ts";
 import { startQueue } from "./queue.ts";
 import { startResultImporter } from "./forum/results.ts";
 import { reconcileSandboxes } from "./sandbox/lifecycle.ts";
@@ -70,13 +70,17 @@ export async function startApplication(config: AppConfig = loadConfig()): Promis
     await reconcileScribeConversations(database);
     agentLog = await startAgentLog();
     const serviceAccess = await ServiceAccess.open({
-      modelCredentials: { service: sandboxModelService, resolve: resolveModelApiKey },
+      modelCredentials: { service: sandboxModelService, services: listSandboxModelServices, resolve: resolveModelApiKey },
     });
     serviceRelay = await startServiceRelay(serviceAccess, {
       onError: (error) => systemLog.error("service_access.relay_error", error),
     });
     const serviceAccessSidecar = (project: Parameters<typeof serviceAccess.sidecarConfiguration>[0]) => ({
-      ...serviceAccess.sidecarConfiguration(project, serviceRelay!.brokerToken),
+      ...serviceAccess.sidecarConfiguration(
+        project,
+        serviceRelay!.brokerToken,
+        serviceRelay!.projectToken(project.publicId),
+      ),
       connectBroker: serviceRelay!.connectBroker,
     });
     void reconcileSandboxes(serviceAccessSidecar)

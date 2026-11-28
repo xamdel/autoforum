@@ -77,12 +77,12 @@ export interface ServiceGrant {
 interface ActiveGrant {
   publicId: string;
   name: string;
-  token: string;
   expiresAt: number;
 }
 
 export interface ModelCredentialAccess {
   service(provider: string): ServiceConfiguration | null;
+  services?(): ServiceConfiguration[];
   resolve(provider: string): Promise<string | null>;
 }
 
@@ -140,21 +140,22 @@ export class ServiceAccess {
   sidecarConfiguration(
     project: ProjectSandboxIdentity,
     brokerToken: string,
-    now = Date.now(),
+    projectToken: string,
   ): SandboxServiceAccess {
-    const routes = [...this.#grants.values()]
-      .filter((grant) => grant.publicId === project.publicId && grant.expiresAt > now)
-      .map((grant) => ({ name: grant.name, grantToken: grant.token, expiresAt: grant.expiresAt }))
-      .sort((left, right) => left.name.localeCompare(right.name));
-    return { brokerToken, routes };
+    return {
+      brokerToken,
+      projectToken,
+      environment: this.environment(project),
+      serviceNames: this.#serviceConfigurations(project.publicId).map((service) => service.name).sort(),
+    };
   }
 
-  async resolveGrant(token: string, name: string, now = Date.now()): Promise<ServiceGrant | null> {
-    const grant = [...this.#grants.values()].find((candidate) => (
-      candidate.token === token && candidate.name === name && candidate.expiresAt > now
-    ));
+  async resolveGrant(publicId: string, name: string, now = Date.now()): Promise<ServiceGrant | null> {
+    const grant = this.#grants.get(this.#grantKey(publicId, name));
+    if (grant && grant.expiresAt <= now) this.#grants.delete(this.#grantKey(publicId, name));
     if (!grant) return null;
-    const saved = this.#store.projects[grant.publicId]?.[grant.name];
+    if (grant.expiresAt <= now) return null;
+    const saved = this.#store.projects[publicId]?.[name];
     if (!saved) return null;
     const credential = saved.credential ?? (saved.credentialSource
       ? await this.#modelCredentials?.resolve(saved.credentialSource.provider)
@@ -223,6 +224,14 @@ export class ServiceAccess {
   async grant(publicId: string, name: string, now = Date.now()): Promise<ServiceStatus> {
     const saved = this.#store.projects[publicId]?.[name];
     if (!saved) throw new Error("service_access_not_configured");
+    const current = this.#grants.get(this.#grantKey(publicId, name));
+    if (current && current.expiresAt > now) {
+      return {
+        ...saved.service,
+        ...(saved.credentialSource ? { credentialSource: saved.credentialSource } : {}),
+        grantedUntil: new Date(current.expiresAt).toISOString(),
+      };
+    }
     if (saved.credentialSource && !(await this.#modelCredentials?.resolve(saved.credentialSource.provider))) {
       throw new Error("service_access_model_api_key_unavailable");
     }
@@ -230,9 +239,24 @@ export class ServiceAccess {
     this.#grants.set(this.#grantKey(publicId, name), {
       publicId,
       name,
-      token: randomBytes(32).toString("base64url"),
       expiresAt,
     });
+    return {
+      ...saved.service,
+      ...(saved.credentialSource ? { credentialSource: saved.credentialSource } : {}),
+      grantedUntil: new Date(expiresAt).toISOString(),
+    };
+  }
+
+  async extendGrant(publicId: string, name: string, now = Date.now()): Promise<ServiceStatus> {
+    const saved = this.#store.projects[publicId]?.[name];
+    if (!saved) throw new Error("service_access_not_configured");
+    if (saved.credentialSource && !(await this.#modelCredentials?.resolve(saved.credentialSource.provider))) {
+      throw new Error("service_access_model_api_key_unavailable");
+    }
+    const current = this.#grants.get(this.#grantKey(publicId, name));
+    const expiresAt = Math.max(now, current?.expiresAt ?? now) + SERVICE_ACCESS_GRANT_MS;
+    this.#grants.set(this.#grantKey(publicId, name), { publicId, name, expiresAt });
     return {
       ...saved.service,
       ...(saved.credentialSource ? { credentialSource: saved.credentialSource } : {}),
@@ -259,11 +283,19 @@ export class ServiceAccess {
   environment(project: ProjectSandboxIdentity): Record<string, string> {
     const relay = projectSandboxResourceNames(project.publicId).sidecar;
     const environment: Record<string, string> = {};
-    for (const { service } of Object.values(this.#store.projects[project.publicId] ?? {})) {
+    for (const service of this.#serviceConfigurations(project.publicId)) {
       environment[service.baseUrlEnv] = `http://${relay}:${SANDBOX_SERVICE_GATEWAY_PORT}/${service.name}`;
       environment[service.credentialEnv] = "via-autoforum-service-access";
     }
     return environment;
+  }
+
+  #serviceConfigurations(publicId: string): ServiceConfiguration[] {
+    const services = [
+      ...(this.#modelCredentials?.services?.() ?? []),
+      ...Object.values(this.#store.projects[publicId] ?? {}).map((saved) => saved.service),
+    ];
+    return [...new Map(services.map((service) => [service.name, service])).values()];
   }
 
   async #update(change: (store: ServiceStore) => void): Promise<void> {

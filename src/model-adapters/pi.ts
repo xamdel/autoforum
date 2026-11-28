@@ -64,6 +64,10 @@ export function sandboxModelService(providerId: string): ServiceConfiguration | 
   return service ? { ...service } : null;
 }
 
+export function listSandboxModelServices(): ServiceConfiguration[] {
+  return Object.values(sandboxModelServices).map((service) => ({ ...service }));
+}
+
 /** The one Pi model registry shared by forum agents and the Scribe in this process. */
 export function piModelRuntime(): Promise<ModelRuntime> {
   runtime ??= ModelRuntime.create({

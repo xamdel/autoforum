@@ -116,7 +116,7 @@ function ResetDialog({ onClose }: { onClose(): void }) {
 }
 
 type ServiceDraft = Omit<ServiceAccessStatus, "grantedUntil">;
-type ServiceBusy = { name: string; label: string };
+type ServiceBusy = Record<string, string>;
 
 function grantIsActive(service: ServiceAccessStatus | undefined, now: number): boolean {
   return Boolean(service?.grantedUntil && Date.parse(service.grantedUntil) > now);
@@ -124,6 +124,9 @@ function grantIsActive(service: ServiceAccessStatus | undefined, now: number): b
 
 function grantCountdown(expiresAt: string | null | undefined, now: number): string {
   const seconds = Math.max(0, Math.ceil((Date.parse(expiresAt ?? "") - now) / 1_000));
+  if (seconds >= 3_600) {
+    return `${Math.floor(seconds / 3_600)}:${String(Math.floor((seconds % 3_600) / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+  }
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
@@ -143,7 +146,7 @@ function ServiceAccessMenu({ running }: { running: boolean }) {
   const [draft, setDraft] = useState<ServiceDraft | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [credential, setCredential] = useState("");
-  const [busy, setBusy] = useState<ServiceBusy | null>(null);
+  const [busy, setBusy] = useState<ServiceBusy>({});
   const [clock, setClock] = useState(Date.now());
   const services = access.data?.services ?? [];
   const modelProviders = (modelKeys.data ?? []).filter((provider) => (
@@ -163,6 +166,13 @@ function ServiceAccessMenu({ running }: { running: boolean }) {
   const nextExpiry = activeServices.reduce<string | null>((soonest, service) => (
     !soonest || Date.parse(service.grantedUntil!) < Date.parse(soonest) ? service.grantedUntil : soonest
   ), null);
+  const busyCount = Object.keys(busy).length;
+  const markBusy = (name: string, label: string | null) => setBusy((current) => {
+    if (label) return { ...current, [name]: label };
+    const next = { ...current };
+    delete next[name];
+    return next;
+  });
   const refresh = () => access.refetch();
   const closeForm = () => {
     setDraft(null);
@@ -185,7 +195,7 @@ function ServiceAccessMenu({ running }: { running: boolean }) {
     if (!draft) return;
     const name = draft.name;
     const entered = credential.trim();
-    setBusy({ name, label: "Saving..." });
+    markBusy(name, "Saving...");
     api(`/projects/${projectId}/service-access/${encodeURIComponent(name)}`, {
       method: "PUT",
       json: { service: draft, ...(entered ? { credential: entered } : {}) },
@@ -193,40 +203,49 @@ function ServiceAccessMenu({ running }: { running: boolean }) {
       closeForm();
       await refresh();
       flash(`${name} service saved`, "ok");
-    }, flashFailure).finally(() => setBusy(null));
+    }, flashFailure).finally(() => markBusy(name, null));
   };
   const allow = (name: string) => {
-    setBusy({ name, label: "Starting..." });
-    api(`/projects/${projectId}/service-access/${encodeURIComponent(name)}/grant`, { method: "POST" })
+    markBusy(name, "Starting...");
+    api(`/projects/${projectId}/service-access/${encodeURIComponent(name)}/grant`, { method: "PUT", json: { enabled: true } })
       .then(async () => {
         await refresh();
         flash(`${name} has service access for one hour`, "ok");
       }, flashFailure)
-      .finally(() => setBusy(null));
+      .finally(() => markBusy(name, null));
   };
   const allowModel = (provider: ModelApiKeyProvider) => {
     const service = provider.sandboxService;
     if (!service) return;
-    setBusy({ name: service.name, label: "Starting..." });
+    markBusy(service.name, "Starting...");
     api(`/projects/${projectId}/service-access/${encodeURIComponent(service.name)}`, {
       method: "PUT",
       json: { modelProvider: provider.id },
     }).then(() => api(
       `/projects/${projectId}/service-access/${encodeURIComponent(service.name)}/grant`,
-      { method: "POST" },
+      { method: "PUT", json: { enabled: true } },
     )).then(async () => {
       await refresh();
       flash(`${provider.name} model access is available for one hour`, "ok");
-    }, flashFailure).finally(() => setBusy(null));
+    }, flashFailure).finally(() => markBusy(service.name, null));
   };
   const revoke = (name: string) => {
-    setBusy({ name, label: "Stopping..." });
-    api(`/projects/${projectId}/service-access/${encodeURIComponent(name)}/grant`, { method: "DELETE" })
+    markBusy(name, "Stopping...");
+    api(`/projects/${projectId}/service-access/${encodeURIComponent(name)}/grant`, { method: "PUT", json: { enabled: false } })
       .then(async () => {
         await refresh();
         flash(`${name} service access stopped`, "ok");
       }, flashFailure)
-      .finally(() => setBusy(null));
+      .finally(() => markBusy(name, null));
+  };
+  const extend = (name: string) => {
+    markBusy(name, "Extending...");
+    api(`/projects/${projectId}/service-access/${encodeURIComponent(name)}/grant/extend`, { method: "POST" })
+      .then(async () => {
+        await refresh();
+        flash(`${name} service access extended by one hour`, "ok");
+      }, flashFailure)
+      .finally(() => markBusy(name, null));
   };
 
   if (!running || (!access.data && !access.error)) return null;
@@ -244,7 +263,7 @@ function ServiceAccessMenu({ running }: { running: boolean }) {
         >
           <span className="service-access-bolt">{icons.bolt}</span> Services
           {active ? <span className="service-access-countdown">{active > 1 ? `${active} / ` : ""}{grantCountdown(nextExpiry, clock)}</span> : null}
-          {busy ? <span className="service-access-spinner" aria-label={busy.label} /> : null}
+          {busyCount ? <span className="service-access-spinner" aria-label={`${busyCount} service changes in progress`} /> : null}
         </button>
       )}
     >
@@ -257,7 +276,7 @@ function ServiceAccessMenu({ running }: { running: boolean }) {
               {!draft ? <button type="button" className="link small" onClick={() => setDraft(emptyServiceDraft())}>Add service</button> : null}
             </span>
           </div>
-          <p className="muted small service-access-intro">Keys stay on this host. Each switch grants this sandbox access for one hour.</p>
+          <p className="muted small service-access-intro">Keys stay on this host. Each switch grants one hour; extend adds another hour.</p>
           {access.error ? <p className="error-text small">{describeError(access.error)}</p> : null}
           {modelKeys.error ? <p className="error-text small">{describeError(modelKeys.error)}</p> : null}
           {modelProviders.length ? (
@@ -269,7 +288,7 @@ function ServiceAccessMenu({ running }: { running: boolean }) {
                   const service = provider.sandboxService ?? linked!;
                   const enabled = grantIsActive(linked, clock);
                   const keyAvailable = Boolean(provider.sandboxService && provider.configured);
-                  const changing = busy?.name === service.name;
+                  const changing = busy[service.name];
                   return (
                     <section className="service-access-service" key={provider.id}>
                       <header>
@@ -279,20 +298,23 @@ function ServiceAccessMenu({ running }: { running: boolean }) {
                         </span>
                         <span className="service-access-switch-line">
                           <span className={`service-access-state ${changing ? "working" : ""}`} aria-live="polite">
-                            {changing ? <><span className="service-access-spinner" />{busy!.label}</> : enabled
+                            {changing ? <><span className="service-access-spinner" />{changing}</> : enabled
                               ? grantCountdown(linked!.grantedUntil, clock)
                               : keyAvailable ? "Off" : "API key needed"}
                           </span>
                           <Switch
                             checked={enabled}
                             label={`${enabled ? "Disable" : "Enable"} ${provider.name} model access`}
-                            disabled={changing || (!keyAvailable && !enabled)}
+                            disabled={Boolean(changing) || (!keyAvailable && !enabled)}
                             title={enabled ? "Stop access now" : keyAvailable ? "Allow access for one hour" : "Configure an API key in Settings first"}
                             onChange={(on) => on ? linked ? allow(linked.name) : allowModel(provider) : linked && revoke(linked.name)}
                           />
                         </span>
                       </header>
-                      <div className="service-access-meta"><code>{service.credentialEnv}</code></div>
+                      <div className="service-access-service-footer">
+                        <span className="service-access-meta"><code>{service.credentialEnv}</code></span>
+                        {enabled ? <button type="button" className="link small" disabled={Boolean(changing)} onClick={() => extend(linked!.name)}>Extend +1h</button> : null}
+                      </div>
                     </section>
                   );
                 })}
@@ -331,7 +353,7 @@ function ServiceAccessMenu({ running }: { running: boolean }) {
                 />
               </label>
               <div className="wide row service-access-form-actions">
-                <button type="submit" className="small" disabled={Boolean(busy) || (!editing && !credential.trim())}>{busy?.label ?? "Save service"}</button>
+                <button type="submit" className="small" disabled={Boolean(busy[draft.name]) || (!editing && !credential.trim())}>{busy[draft.name] ?? "Save service"}</button>
                 <button type="button" className="link small" onClick={closeForm}>Cancel</button>
               </div>
             </form>
@@ -341,19 +363,19 @@ function ServiceAccessMenu({ running }: { running: boolean }) {
             {!modelProviders.length && !otherServices.length && !draft ? <p className="muted small">No authenticated services are configured for this project.</p> : null}
             {otherServices.map((service) => {
               const enabled = grantIsActive(service, clock);
-              const changing = busy?.name === service.name;
+              const changing = busy[service.name];
               return (
                 <section className="service-access-service" key={service.name}>
                   <header>
                     <span><strong>{service.name}</strong><small title={service.upstream}><code>{service.baseUrlEnv}</code></small></span>
                     <span className="service-access-switch-line">
                       <span className={`service-access-state ${changing ? "working" : ""}`} aria-live="polite">
-                        {changing ? <><span className="service-access-spinner" />{busy!.label}</> : enabled ? grantCountdown(service.grantedUntil, clock) : "Off"}
+                        {changing ? <><span className="service-access-spinner" />{changing}</> : enabled ? grantCountdown(service.grantedUntil, clock) : "Off"}
                       </span>
                       <Switch
                         checked={enabled}
                         label={`${enabled ? "Disable" : "Enable"} ${service.name} authenticated service access`}
-                        disabled={changing}
+                        disabled={Boolean(changing)}
                         title={enabled ? "Stop access now" : "Allow access for one hour"}
                         onChange={(on) => on ? allow(service.name) : revoke(service.name)}
                       />
@@ -362,15 +384,16 @@ function ServiceAccessMenu({ running }: { running: boolean }) {
                   <div className="service-access-service-footer">
                     <span className="service-access-meta"><code>{service.credentialEnv}</code></span>
                     <span className="service-access-actions small">
+                      {enabled ? <button type="button" className="link" disabled={Boolean(changing)} onClick={() => extend(service.name)}>Extend +1h</button> : null}
                       <button type="button" className="link" onClick={() => edit(service)}>Edit</button>
                       <ConfirmButton label="Forget service" confirm="Click again to forget it" className="link danger-link" onConfirm={() => {
-                        setBusy({ name: service.name, label: "Removing..." });
+                        markBusy(service.name, "Removing...");
                         api(`/projects/${projectId}/service-access/${encodeURIComponent(service.name)}`, { method: "DELETE" })
                           .then(async () => {
                             await refresh();
                             flash(`${service.name} service removed`, "ok");
                           }, flashFailure)
-                          .finally(() => setBusy(null));
+                          .finally(() => markBusy(service.name, null));
                       }} />
                     </span>
                   </div>

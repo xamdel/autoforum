@@ -2,14 +2,12 @@
 """Explicit HTTP/CONNECT proxy that permits only public HTTP(S) destinations."""
 
 import asyncio
-import base64
 import hmac
 import ipaddress
-import json
 import os
+import re
 import socket
 import ssl
-import time
 from urllib.parse import urlsplit
 
 MAX_HEADER = 64 * 1024
@@ -20,17 +18,10 @@ PREVIEW_RELAY_PORT = 8081
 GATEWAY_RELAY_PORT = 8083
 BROKER_PORT = 8084
 TLS_CONTEXT = ssl.create_default_context()
-
-
-def load_service_routes():
-    encoded = os.environ.get("AUTOFORUM_SERVICE_ROUTES", "W10")
-    padding = "=" * (-len(encoded) % 4)
-    routes = json.loads(base64.urlsafe_b64decode(encoded + padding).decode("utf8"))
-    return {route["name"]: route for route in routes}
-
-
-SERVICE_ROUTES = load_service_routes()
+SERVICE_NAME = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
 SERVICE_BROKER_TOKEN = os.environ.get("AUTOFORUM_SERVICE_BROKER_TOKEN", "")
+SERVICE_PROJECT_TOKEN = os.environ.get("AUTOFORUM_SERVICE_PROJECT_TOKEN", "")
+SERVICE_NAMES = set(filter(None, os.environ.get("AUTOFORUM_SERVICE_NAMES", "").split(",")))
 SERVICE_BROKERS = asyncio.Queue()
 PREVIEW_RELAY_TOKEN = os.environ.get("AUTOFORUM_PREVIEW_RELAY_TOKEN", "")
 PREVIEW_RELAY_HEADER = b"x-autoforum-preview-relay"
@@ -203,8 +194,7 @@ async def handle_gateway(client_reader, client_writer):
             raise ValueError("gateway requests require an origin-form HTTP target")
         requested = urlsplit(target)
         service = requested.path.lstrip("/").split("/", 1)[0]
-        route = SERVICE_ROUTES.get(service)
-        if not route or route["expiresAt"] <= time.time() * 1000:
+        if not SERVICE_PROJECT_TOKEN or not SERVICE_NAME.fullmatch(service) or service not in SERVICE_NAMES:
             body = b'{"error":"service_access_not_granted"}'
             client_writer.write(b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: " + str(len(body)).encode("ascii") + b"\r\n\r\n" + body)
             await client_writer.drain()
@@ -229,6 +219,7 @@ async def handle_gateway(client_reader, client_writer):
             b"x-forwarded-host",
             b"x-forwarded-proto",
             b"x-autoforum-service-grant",
+            b"x-autoforum-service-project",
         }
         for line in rest:
             if not line:
@@ -236,7 +227,7 @@ async def handle_gateway(client_reader, client_writer):
             name, separator, _value = line.partition(b":")
             if separator and name.strip().lower() not in blocked:
                 upstream_writer.write(line + b"\r\n")
-        upstream_writer.write(f'X-Autoforum-Service-Grant: {route["grantToken"]}\r\n'.encode("ascii"))
+        upstream_writer.write(f"X-Autoforum-Service-Project: {SERVICE_PROJECT_TOKEN}\r\n".encode("ascii"))
         upstream_writer.write(b"Host: autoforum-service-relay\r\nConnection: close\r\n\r\n")
         await upstream_writer.drain()
         await asyncio.gather(relay(client_reader, upstream_writer), relay(upstream_reader, client_writer))

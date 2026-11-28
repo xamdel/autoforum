@@ -49,6 +49,7 @@ const configureInput = z.union([
   }).strict(),
   z.object({ modelProvider: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/) }).strict(),
 ]);
+const grantInput = z.object({ enabled: z.boolean() }).strict();
 
 export function createServiceAccessRoutes(
   database: AppDatabase,
@@ -77,13 +78,16 @@ export function createServiceAccessRoutes(
       return context.json({ error: "invalid_input" }, 400);
     }
     try {
-      const wasGranted = access.hasActiveGrant(project.publicId, name);
+      const previous = access.list(project.publicId).find((service) => service.name === name);
       const service = "modelProvider" in input.data
         ? await access.configureModelProvider(project.publicId, input.data.modelProvider)
         : await access.configure(project.publicId, input.data.service, input.data.credential);
-      // An inactive service is not present in the sidecar. Saving it needs no container work;
-      // editing an active service revoked its grant, so remove that route immediately.
-      if (wasGranted) await synchronizeSidecar?.(project);
+      // Built-in model variables are pre-provisioned. Custom environment names require replacing a running
+      // sandbox, but changing a host-side credential, destination, or header does not.
+      const environmentChanged = !previous
+        || previous.baseUrlEnv !== service.baseUrlEnv
+        || previous.credentialEnv !== service.credentialEnv;
+      if ("service" in input.data && environmentChanged) await synchronizeSidecar?.(project);
       return context.json({ service });
     } catch (error) {
       return featureFailure(context, error);
@@ -98,13 +102,38 @@ export function createServiceAccessRoutes(
     if (!serviceNameSchema.safeParse(name).success) return context.json({ error: "invalid_input" }, 400);
     try {
       const service = await access.grant(project.publicId, name);
-      try {
-        await synchronizeSidecar?.(project);
-        return context.json({ service });
-      } catch (error) {
+      return context.json({ service });
+    } catch (error) {
+      return featureFailure(context, error);
+    }
+  });
+
+  routes.put("/projects/:projectId/service-access/:name/grant", async (context) => {
+    if (!hasExactBrowserOrigin(context)) return context.json({ error: "invalid_origin" }, 403);
+    const project = await authorizedProject(context, database);
+    if (typeof project === "string") return authorizationResponse(context, project);
+    const name = context.req.param("name");
+    const input = grantInput.safeParse(await context.req.json().catch(() => null));
+    if (!input.success || !serviceNameSchema.safeParse(name).success) return context.json({ error: "invalid_input" }, 400);
+    try {
+      if (!input.data.enabled) {
         access.revokeGrant(project.publicId, name);
-        throw error;
+        return context.json({ ok: true });
       }
+      return context.json({ service: await access.grant(project.publicId, name) });
+    } catch (error) {
+      return featureFailure(context, error);
+    }
+  });
+
+  routes.post("/projects/:projectId/service-access/:name/grant/extend", async (context) => {
+    if (!hasExactBrowserOrigin(context)) return context.json({ error: "invalid_origin" }, 403);
+    const project = await authorizedProject(context, database);
+    if (typeof project === "string") return authorizationResponse(context, project);
+    const name = context.req.param("name");
+    if (!serviceNameSchema.safeParse(name).success) return context.json({ error: "invalid_input" }, 400);
+    try {
+      return context.json({ service: await access.extendGrant(project.publicId, name) });
     } catch (error) {
       return featureFailure(context, error);
     }
@@ -116,12 +145,7 @@ export function createServiceAccessRoutes(
     if (typeof project === "string") return authorizationResponse(context, project);
     if (!serviceNameSchema.safeParse(context.req.param("name")).success) return context.json({ error: "invalid_input" }, 400);
     access.revokeGrant(project.publicId, context.req.param("name"));
-    try {
-      await synchronizeSidecar?.(project);
-      return context.json({ ok: true });
-    } catch (error) {
-      return featureFailure(context, error);
-    }
+    return context.json({ ok: true });
   });
 
   routes.delete("/projects/:projectId/service-access/:name", async (context) => {
