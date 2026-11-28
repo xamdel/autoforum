@@ -2,6 +2,13 @@
    stage, or the dock beside a thread. */
 
 .file-view, .live-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.ws-loading { flex: 1; display: grid; place-content: center; justify-items: center; gap: 1.1rem; padding: 2rem; color: var(--ink-soft); text-align: center; }
+.ws-loading > span:last-child { display: grid; gap: 0.35rem; }
+.ws-loading strong { font-family: var(--display); font-size: clamp(1.35rem, 3vw, 1.8rem); font-variant: small-caps; letter-spacing: 0.06em; color: var(--ink); }
+.ws-loading small { max-width: 30rem; color: var(--muted); font-size: 0.82rem; line-height: 1.55; }
+.ws-loading-spinner { width: 2.3rem; height: 2.3rem; border: 2px solid var(--stone); border-top-color: var(--gold); border-radius: 50%; animation: workspace-loading-spin 0.8s linear infinite; }
+@keyframes workspace-loading-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ws-loading-spinner { animation-duration: 1.8s; } }
 .file-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.7rem; flex: none; min-height: 2.2rem; padding: 0.3rem 0.9rem; background: var(--marble); border-bottom: 1px solid var(--stone); }
 .file-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: none; padding: 0; color: var(--ink-soft); direction: rtl; text-align: left; }
 .file-actions { display: flex; align-items: center; gap: 0.9rem; margin-left: auto; white-space: nowrap; }
@@ -10,6 +17,21 @@
 .file-content { flex: 1; min-height: 0; overflow: auto; padding: 0.9rem 1.1rem 2.5rem; }
 .file-note { margin: 0 0 0.7rem; padding: 0.35rem 0.7rem; background: var(--ochre-soft); border-left: 3px solid var(--gold); color: #6b5121; }
 .file-text { margin: 0; border: 0; padding: 0; background: none; font-size: 0.8rem; white-space: pre; overflow: visible; }
+/* Syntax colours (components/Code.tsx), from the palette: what a token is decides its colour, and a comment recedes.
+   Pompeian red for the language's own words, verdigris for text, ochre for values, lapis for what is being named,
+   Tyrian for types and what is built in. */
+.file-text .hljs-comment, .file-text .hljs-quote, .file-text .hljs-meta { color: var(--muted); }
+.file-text .hljs-comment, .file-text .hljs-quote { font-style: italic; }
+.file-text .hljs-keyword, .file-text .hljs-selector-tag, .file-text .hljs-name, .file-text .hljs-tag, .file-text .hljs-doctag { color: var(--pompeii); }
+.file-text .hljs-string, .file-text .hljs-regexp, .file-text .hljs-char.escape_, .file-text .hljs-link { color: var(--verdigris); }
+.file-text .hljs-number, .file-text .hljs-literal, .file-text .hljs-symbol, .file-text .hljs-bullet, .file-text .hljs-attr, .file-text .hljs-attribute, .file-text .hljs-selector-attr, .file-text .hljs-selector-pseudo { color: var(--ochre); }
+.file-text .hljs-title, .file-text .hljs-section, .file-text .hljs-selector-id, .file-text .hljs-selector-class { color: var(--lapis); }
+.file-text .hljs-type, .file-text .hljs-built_in, .file-text .hljs-variable.language_, .file-text .hljs-template-variable { color: var(--tyrian); }
+.file-text .hljs-section, .file-text .hljs-strong { font-weight: 700; }
+.file-text .hljs-emphasis { font-style: italic; }
+.file-text .hljs-subst, .file-text .hljs-params, .file-text .hljs-property, .file-text .hljs-punctuation, .file-text .hljs-operator { color: var(--ink); }
+.file-text .hljs-addition { color: var(--verdigris); background: var(--verdigris-soft); }
+.file-text .hljs-deletion { color: var(--bad); background: var(--pompeii-soft); }
 .file-image-wrap { display: grid; place-items: center; min-height: 100%; }
 .file-image { max-width: 100%; border: 1px solid var(--stone); background: repeating-conic-gradient(#efe7d8 0 25%, #fffdf8 0 50%) 0 0 / 16px 16px; }
 /* A document reads like a page: a measure of about 70 characters, centred in whatever room it has. */

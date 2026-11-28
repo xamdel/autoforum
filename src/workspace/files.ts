@@ -4,8 +4,13 @@ import { Hono, type Context } from "hono";
 
 import { readBrowserUser } from "../auth/browser.ts";
 import type { AppDatabase } from "../db.ts";
-import { listWorkspaceTree, readWorkspaceFile, workspaceUsage } from "../sandbox/filesystem.ts";
+import { listWorkspaceDirectory, readWorkspaceFile, workspaceUsage, type WorkspaceEntry } from "../sandbox/filesystem.ts";
 import type { ProjectSandboxIdentity } from "../sandbox/lifecycle.ts";
+
+/** Folders the file browser leaves out: version control and installed dependencies are not the project's own source. */
+const UNLISTED_DIRECTORIES = new Set([".git", "node_modules", ".venv", "venv", "__pycache__"]);
+
+export type WorkspaceDirectoryReader = (project: ProjectSandboxIdentity, directory: string) => Promise<WorkspaceEntry[]>;
 
 async function authorizedProject(
   context: Context,
@@ -38,14 +43,19 @@ function workspaceFailure(context: Context, error: unknown) {
   return context.json({ error: message }, status as 400 | 409 | 422);
 }
 
-export function createWorkspaceRoutes(database: AppDatabase) {
+export function createWorkspaceRoutes(database: AppDatabase, readDirectory: WorkspaceDirectoryReader = listWorkspaceDirectory) {
   const routes = new Hono();
 
-  routes.get("/projects/:projectId/workspace/tree", async (context) => {
+  // One folder per request (the root when no path is given). The browser asks for a folder when it is opened, so
+  // how much a workspace holds in total never decides whether its files can be browsed.
+  routes.get("/projects/:projectId/workspace/list", async (context) => {
     const project = await authorizedProject(context, database);
     if (typeof project === "string") return authorizationResponse(context, project);
     try {
-      return context.json({ entries: await listWorkspaceTree(project) });
+      const entries = await readDirectory(project, context.req.query("path") ?? "");
+      return context.json({
+        entries: entries.filter((entry) => !(entry.kind === "directory" && UNLISTED_DIRECTORIES.has(entry.name))),
+      });
     } catch (error) {
       return workspaceFailure(context, error);
     }

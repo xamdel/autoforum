@@ -110,25 +110,6 @@ export async function listWorkspaceDirectory(project: ProjectSandboxIdentity, va
   return parsed.entries;
 }
 
-export async function listWorkspaceTree(
-  project: ProjectSandboxIdentity,
-  value = "",
-  maxEntries = 5_000,
-): Promise<WorkspaceEntry[]> {
-  const directory = normalizeWorkspacePath(value, true);
-  const parsed = z.object({ entries: z.array(entrySchema).max(maxEntries) }).strict().parse(
-    await invoke(project, { operation: "tree", path: directory, maxEntries }),
-  );
-  const seen = new Set<string>();
-  for (const entry of parsed.entries) {
-    normalizeWorkspacePath(entry.path);
-    if (seen.has(entry.path)) throw new Error("invalid_filesystem_response");
-    seen.add(entry.path);
-    if (directory && entry.path !== directory && !entry.path.startsWith(`${directory}/`)) throw new Error("invalid_filesystem_response");
-  }
-  return parsed.entries;
-}
-
 export async function readWorkspaceFile(
   project: ProjectSandboxIdentity,
   value: string,

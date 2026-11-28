@@ -1,5 +1,6 @@
 // One workspace file, wherever it is shown. Markdown is rendered with the forum's components; images show as
-// themselves; everything else is read-only text. Browser pages are rendered by the image-owned workspace shell.
+// themselves; everything else is read-only text with its syntax coloured (Code.tsx). Browser pages are rendered by
+// the image-owned workspace shell.
 
 import { useEffect, useState, type ReactNode } from "react";
 
@@ -10,6 +11,7 @@ import { bytes, describeError } from "../lib/format.ts";
 import { invalidate } from "../lib/query.ts";
 import { useProject } from "../state/project.tsx";
 import { keys, useFile } from "../state/queries.ts";
+import { Code } from "./Code.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { flashFailure, icons, Loading } from "./ui.tsx";
 
@@ -17,6 +19,24 @@ const MARKDOWN = /\.(?:md|markdown)$/i;
 const IMAGES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml" };
 
 export const downloadHref = (projectId: number, path: string) => `/api/projects/${projectId}/workspace/download?path=${encodeURIComponent(path)}`;
+
+const PREVIEW_STARTING = new Set(["sandbox_not_created", "sandbox_not_running", "sandbox_preview_unavailable"]);
+
+function previewIsStarting(error: unknown): boolean {
+  return error instanceof ApiError && PREVIEW_STARTING.has(error.code);
+}
+
+export function WorkspaceLoading() {
+  return (
+    <div className="ws-loading" role="status" aria-live="polite">
+      <span className="ws-loading-spinner" aria-hidden="true" />
+      <span>
+        <strong>Preparing workspace</strong>
+        <small>Starting its isolated sandbox and waiting for pages to become ready…</small>
+      </span>
+    </div>
+  );
+}
 
 export function startSandbox(projectId: number): Promise<void> {
   return api(`/projects/${projectId}/sandbox/start`, { method: "POST" }).then(() => {
@@ -53,11 +73,26 @@ export function WorkspaceShell() {
 
   useEffect(() => {
     let active = true;
+    let timer: number | undefined;
+    let attempts = 0;
     setError("");
     setShown(null);
-    api<{ url: string }>(`/projects/${projectId}/preview/launch`, { method: "POST" })
-      .then((result) => active && setShown(result.url), (caught: unknown) => active && setError(describeError(caught)));
-    return () => { active = false; };
+    const open = () => {
+      api<{ url: string }>(`/projects/${projectId}/preview/launch`, { method: "POST" })
+        .then((result) => active && setShown(result.url), (caught: unknown) => {
+          attempts += 1;
+          if (active && previewIsStarting(caught) && attempts < 45) {
+            timer = window.setTimeout(open, 1_000);
+          } else if (active) {
+            setError(describeError(caught));
+          }
+        });
+    };
+    open();
+    return () => {
+      active = false;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
   }, [projectId, reload]);
 
   return (
@@ -69,7 +104,7 @@ export function WorkspaceShell() {
           <p className="error-text" role="alert">{error}</p>
           <button type="button" onClick={() => setReload((value) => value + 1)}>Try again</button>
         </div>
-      ) : <Loading label="Opening the workspace…" />}
+      ) : <WorkspaceLoading />}
     </div>
   );
 }
@@ -84,10 +119,10 @@ function Body({ file, source }: { file: WorkspaceFile; source: boolean }) {
   }
   if (file.encoding === "base64") return <div className="empty">A binary file of {bytes(file.size)}. Download it to open it.</div>;
   if (MARKDOWN.test(file.path) && !source) return <div className="doc"><Markdown text={file.content} /></div>;
-  return <pre className="file-text">{file.content}</pre>;
+  return <Code path={file.path} text={file.content} />;
 }
 
-export function FileView({ path, refreshEvery = null, extra }: { path: string; refreshEvery?: number | null; extra?: ReactNode }) {
+export function FileView({ path, refreshEvery = null, extra, onClose }: { path: string; refreshEvery?: number | null; extra?: ReactNode; onClose?: () => void }) {
   const { projectId } = useProject();
   const [source, setSource] = useState(false);
   const file = useFile(projectId, path, refreshEvery);
@@ -102,6 +137,7 @@ export function FileView({ path, refreshEvery = null, extra }: { path: string; r
           {markdown ? <button type="button" className="link" onClick={() => setSource(!source)}>{source ? "Rendered" : "Source"}</button> : null}
           <button type="button" className="link" title="Read it again" onClick={() => void file.refetch()}>{icons.refresh}</button>
           <a href={downloadHref(projectId, path)} title="Download" aria-label="Download">{icons.download}</a>
+          {onClose ? <button type="button" className="icon-button tiny" title="Close this file" aria-label="Close this file" onClick={onClose}>{icons.close}</button> : null}
         </span>
       </div>
       <div className="file-content">

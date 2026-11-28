@@ -34,7 +34,7 @@ export const keys = {
   messages: (id: number, conversationId: number) => `p${id}/messages/${conversationId}`,
   sandbox: (id: number) => `p${id}/sandbox`,
   workspace: (id: number) => `p${id}/ws`,
-  tree: (id: number) => `p${id}/ws/tree`,
+  directory: (id: number, path: string) => `p${id}/ws/dir/${path}`,
   file: (id: number, path: string) => `p${id}/ws/file/${path}`,
   usage: (id: number) => `p${id}/ws/usage`,
   serviceAccess: (id: number) => `p${id}/service-access`,
@@ -86,8 +86,10 @@ export const useMessages = (id: number, conversationId: number | null) =>
 export const useSandbox = (id: number, enabled: boolean, watch = false) =>
   useQuery(enabled ? keys.sandbox(id) : null, () => api<SandboxStatus>(`/projects/${id}/sandbox`), { every: watch ? 12_000 : null });
 
-export const useTree = (id: number, enabled: boolean, every: number | null = null) =>
-  useQuery(enabled ? keys.tree(id) : null, () => api<{ entries: WorkspaceEntry[] }>(`/projects/${id}/workspace/tree`).then((result) => result.entries), { every });
+/** One folder of the workspace ("" is its root). The file tree reads a folder when it is opened, never the whole workspace. */
+export const useDirectory = (id: number, path: string, every: number | null = null) =>
+  useQuery(keys.directory(id, path), () =>
+    api<{ entries: WorkspaceEntry[] }>(`/projects/${id}/workspace/list?path=${encodeURIComponent(path)}`).then((result) => result.entries), { every });
 
 export const useFile = (id: number, path: string | null, every: number | null = null) =>
   useQuery(path ? keys.file(id, path) : null, () => api<WorkspaceFile>(`/projects/${id}/workspace/file?path=${encodeURIComponent(path ?? "")}`), { every });

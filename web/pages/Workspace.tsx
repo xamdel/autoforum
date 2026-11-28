@@ -1,78 +1,29 @@
 // The Workspace: the project's shared sandbox. One slim bar says the sandbox's state and holds the
 // lifecycle and supporting controls; the image-owned workspace shell is the canvas, drawn from the same design
-// system as this app (sandbox/workspace-shell/). Source files remain available in an on-demand drawer. The Scribe's
-// chat is docked on the right for members allowed to edit, so asking for a change and watching
-// it land happen side by side.
+// system as this app (sandbox/workspace-shell/). Source files open in a panel on the left (WorkspaceFiles.tsx),
+// beside the page rather than in place of it. The Scribe's chat is docked on the right for members allowed to
+// edit, so asking for a change and watching it land happen side by side.
 //
 //   #/<project>/workspace              the image-owned workspace shell
-//   #/<project>/workspace?file=<path>  one file
+//   #/<project>/workspace?file=<path>  the same, with that file's source open beside it
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import "../styles/workspace.css";
 
 import {
   api, ApiError,
-  type ModelApiKeyProvider, type ServiceAccessStatus, type ResetPreview, type SandboxStatus, type WorkspaceEntry,
+  type ModelApiKeyProvider, type ServiceAccessStatus, type ResetPreview, type SandboxStatus,
 } from "../lib/api.ts";
 import { bytes, describeError, plural } from "../lib/format.ts";
 import { invalidate } from "../lib/query.ts";
 import { navigate, path, useRoute } from "../lib/router.ts";
-import { FileView, startSandbox, WorkspaceShell } from "../components/FileView.tsx";
+import { WorkspaceLoading, WorkspaceShell } from "../components/FileView.tsx";
 import { Badge, ConfirmButton, Empty, flash, flashFailure, icons, Loading, Modal, Popover, Switch } from "../components/ui.tsx";
 import { useProject } from "../state/project.tsx";
-import { keys, useConversations, useModelApiKeys, useSandbox, useServiceAccess, useTree, useUsage } from "../state/queries.ts";
-import { askScribe, chat } from "../state/scribe.ts";
-
-interface TreeNode {
-  entry: WorkspaceEntry;
-  children: TreeNode[];
-}
-
-function buildTree(entries: WorkspaceEntry[]): TreeNode[] {
-  const nodes = new Map<string, TreeNode>(entries.map((entry) => [entry.path, { entry, children: [] }]));
-  const roots: TreeNode[] = [];
-  for (const node of nodes.values()) {
-    const cut = node.entry.path.lastIndexOf("/");
-    const parent = cut < 0 ? undefined : nodes.get(node.entry.path.slice(0, cut));
-    (parent ? parent.children : roots).push(node);
-  }
-  const order = (list: TreeNode[]) => {
-    list.sort((a, b) => Number(b.entry.kind === "directory") - Number(a.entry.kind === "directory") || a.entry.name.localeCompare(b.entry.name));
-    for (const node of list) order(node.children);
-  };
-  order(roots);
-  return roots;
-}
-
-function Tree({ nodes, depth, open, toggle, active, fresh, onOpen }: {
-  nodes: TreeNode[]; depth: number; open: ReadonlySet<string>; toggle(path: string): void; active: string | null; fresh: ReadonlySet<string>; onOpen(path: string): void;
-}) {
-  return (
-    <>
-      {nodes.map(({ entry, children }) => entry.kind === "directory" ? (
-        <div key={entry.path}>
-          <button type="button" className={`tree-row dir ${entry.name.startsWith(".") ? "quiet" : ""}`} style={{ paddingLeft: `${depth * 0.8 + 0.5}rem` }} aria-expanded={open.has(entry.path)} onClick={() => toggle(entry.path)}>
-            <span className={`tree-caret ${open.has(entry.path) ? "open" : ""}`}>{icons.caret}</span>{entry.name}
-          </button>
-          {open.has(entry.path) ? <Tree nodes={children} depth={depth + 1} open={open} toggle={toggle} active={active} fresh={fresh} onOpen={onOpen} /> : null}
-        </div>
-      ) : (
-        <button
-          type="button"
-          key={entry.path}
-          className={`tree-row ${active === entry.path ? "active" : ""} ${fresh.has(entry.path) ? "fresh" : ""} ${entry.name.startsWith(".") || entry.kind !== "regular" ? "quiet" : ""}`}
-          style={{ paddingLeft: `${depth * 0.8 + 1.55}rem` }}
-          title={`${entry.path}${entry.size === null ? "" : ` · ${bytes(entry.size)}`}`}
-          disabled={entry.kind !== "regular"}
-          onClick={() => onOpen(entry.path)}
-        >
-          {entry.name}
-        </button>
-      ))}
-    </>
-  );
-}
+import { keys, useConversations, useModelApiKeys, useSandbox, useServiceAccess, useUsage } from "../state/queries.ts";
+import { chat } from "../state/scribe.ts";
+import { FilesPanel } from "./WorkspaceFiles.tsx";
 
 function ResetDialog({ onClose }: { onClose(): void }) {
   const { projectId, project } = useProject();
@@ -476,12 +427,21 @@ function Controls({ status }: { status: SandboxStatus | undefined }) {
   );
 }
 
-function Stopped({ status, error, starting, onStart }: { status: SandboxStatus | undefined; error: Error | null; starting: boolean; onStart(): void }) {
-  if (error && !status) {
+function WorkspaceActivation({ status, error, onStart }: { status: SandboxStatus | undefined; error: Error | null; onStart(): void }) {
+  if (error) {
     const engine = error instanceof ApiError && error.status === 503;
-    return <Empty>{engine ? "The container engine (Podman) is not reachable, so the sandbox's state is unknown." : describeError(error)}</Empty>;
+    return (
+      <div className="ws-startup">
+        <p className="eyebrow">Workspace unavailable</p>
+        <h1>We couldn't prepare the workspace</h1>
+        <p className="error-text">{engine ? "The container engine (Podman) is not reachable." : describeError(error)}</p>
+        <button type="button" onClick={onStart}>Try again</button>
+      </div>
+    );
   }
-  if (!status) return <Loading />;
+  if (!status) {
+    return <WorkspaceLoading />;
+  }
   return (
     <div className="ws-startup">
       <span className="ws-startup-mark">{icons.folder}</span>
@@ -490,70 +450,10 @@ function Stopped({ status, error, starting, onStart }: { status: SandboxStatus |
       {status.imageAvailable ? (
         <>
           <p className="muted">{status.state === "absent" ? "Starting creates a persistent project workspace where the Scribe can build pages and reusable modules." : "Its pages, files, and Git history are preserved. Start it to use them or continue working with the Scribe."}</p>
-          <button type="button" className="primary" disabled={starting} onClick={onStart}>{starting ? "Starting…" : "Start workspace"}</button>
+          <button type="button" className="primary" onClick={onStart}>Start workspace</button>
         </>
       ) : <p className="muted">The sandbox image has not been built on this machine. Run <code>pnpm sandbox:build</code>, then start it here.</p>}
     </div>
-  );
-}
-
-function FilesDrawer({ shown, nodes, open, active, fresh, error, loading, onClose, onOpen, onRefresh, onToggle }: {
-  shown: boolean;
-  nodes: TreeNode[];
-  open: ReadonlySet<string>;
-  active: string | null;
-  fresh: ReadonlySet<string>;
-  error: Error | null;
-  loading: boolean;
-  onClose(): void;
-  onOpen(path: string): void;
-  onRefresh(): void;
-  onToggle(path: string): void;
-}) {
-  const drawer = useRef<HTMLElement>(null);
-  const latestClose = useRef(onClose);
-  latestClose.current = onClose;
-  useEffect(() => {
-    if (!shown) return;
-    const previous = document.activeElement as HTMLElement | null;
-    const controls = () => [...(drawer.current?.querySelectorAll<HTMLElement>('button:not(:disabled), [href], [tabindex]:not([tabindex="-1"])') ?? [])];
-    controls()[0]?.focus();
-    const key = (event: KeyboardEvent) => {
-      if (event.key === "Escape") return latestClose.current();
-      if (event.key !== "Tab") return;
-      const focusable = controls();
-      const first = focusable[0];
-      const last = focusable.at(-1);
-      if (!first || !last) return;
-      if (event.shiftKey && document.activeElement === first) (event.preventDefault(), last.focus());
-      else if (!event.shiftKey && document.activeElement === last) (event.preventDefault(), first.focus());
-    };
-    window.addEventListener("keydown", key);
-    return () => {
-      window.removeEventListener("keydown", key);
-      previous?.focus();
-    };
-  }, [shown]);
-  if (!shown) return null;
-  return (
-    <>
-      <button type="button" className="ws-drawer-scrim" aria-label="Close workspace files" onClick={onClose} />
-      <aside id="workspace-files" className="ws-files-drawer" role="dialog" aria-modal="true" aria-label="Workspace files" ref={drawer}>
-        <header className="ws-drawer-head">
-          <span><strong>Files</strong><small>Read-only workspace source</small></span>
-          <span className="row">
-            <button type="button" className="icon-button tiny" title="Refresh files" aria-label="Refresh files" onClick={onRefresh}>{icons.refresh}</button>
-            <button type="button" className="icon-button" title="Close files" aria-label="Close files" onClick={onClose}>{icons.close}</button>
-          </span>
-        </header>
-        <div className="ws-drawer-tree">
-          {error && loading ? <p className="error-text small rail-empty">{describeError(error)}</p>
-            : loading ? <p className="muted small rail-empty">Loading…</p>
-              : nodes.length ? <Tree nodes={nodes} depth={0} open={open} toggle={onToggle} active={active} fresh={fresh} onOpen={onOpen} />
-                : <p className="muted small rail-empty">The workspace is empty.</p>}
-        </div>
-      </aside>
-    </>
   );
 }
 
@@ -568,68 +468,50 @@ export default function Workspace() {
   const running = sandbox.data?.state === "running";
   const [filesOpen, setFilesOpen] = useState(false);
   const [transition, setTransition] = useState<Transition>(null);
-  // The source tree is loaded only for the drawer; while it is open, Scribe work is watched for new files.
-  const watch = scribeBusy ? 5_000 : null;
-  const tree = useTree(projectId, canEditWorkspace && running && filesOpen, watch);
-  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(["pages", "modules"]));
-  const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set());
-  const known = useRef<Set<string> | null>(null);
-  const nodes = useMemo(() => buildTree(tree.data ?? []), [tree.data]);
-
-  // Files that were not there a moment ago are marked briefly, so what the Scribe just wrote is easy to spot.
-  useEffect(() => {
-    if (!tree.data) return;
-    const paths = new Set(tree.data.filter((entry) => entry.kind === "regular").map((entry) => entry.path));
-    const before = known.current;
-    known.current = paths;
-    if (!before) return;
-    const added = [...paths].filter((each) => !before.has(each));
-    if (!added.length || added.length > 200) return;
-    setFresh(new Set(added));
-    setOpen((current) => {
-      const next = new Set(current);
-      for (const each of added) {
-        const parts = each.split("/");
-        for (let depth = 1; depth < parts.length; depth += 1) next.add(parts.slice(0, depth).join("/"));
-      }
-      return next;
-    });
-    const timer = window.setTimeout(() => setFresh(new Set()), 3_500);
-    return () => window.clearTimeout(timer);
-  }, [tree.data]);
-
-  // Opening a file reveals it in the tree.
-  useEffect(() => {
-    if (!file) return;
-    setOpen((current) => {
-      const parts = file.split("/");
-      const next = new Set(current);
-      for (let depth = 1; depth < parts.length; depth += 1) next.add(parts.slice(0, depth).join("/"));
-      return next.size === current.size ? current : next;
-    });
-  }, [file]);
+  const [activationError, setActivationError] = useState<Error | null>(null);
+  const autoStartedProject = useRef<number | null>(null);
+  const filesToggle = useRef<HTMLButtonElement>(null);
+  // The files panel is open when it was asked for, or when the address names a file to read.
+  const filesShown = running && canEditWorkspace && (filesOpen || Boolean(file));
 
   useEffect(() => {
     if (!running) setFilesOpen(false);
   }, [running]);
 
+  // The file being read is part of the address, so it can be linked to and survives a reload. Changing it rewrites
+  // the current history entry: Back leaves the Workspace instead of stepping through every file that was looked at.
   const openFile = (target: string) => {
-    setFilesOpen(false);
-    navigate(`${path(projectId, "workspace")}?file=${encodeURIComponent(target)}`);
+    setFilesOpen(true);
+    navigate(`${path(projectId, "workspace")}?file=${encodeURIComponent(target)}`, { replace: true });
   };
-  const toggle = (directory: string) => setOpen((current) => {
-    const next = new Set(current);
-    if (!next.delete(directory)) next.add(directory);
-    return next;
-  });
+  const closeFile = () => {
+    setFilesOpen(true);
+    navigate(path(projectId, "workspace"), { replace: true });
+  };
+  const closeFiles = () => {
+    setFilesOpen(false);
+    if (file) navigate(path(projectId, "workspace"), { replace: true });
+    // The panel's own controls go with it; the keyboard returns to the button that brings it back.
+    filesToggle.current?.focus();
+  };
 
   // Starting and stopping are owned here, so the bar's switch and the stopped screen's button act as one. Either
   // way the sandbox's state is read again before the transition is let go, so the switch never flicks back between.
   const settle = () => sandbox.refetch().finally(() => setTransition(null));
   const start = () => {
     if (transition) return;
+    autoStartedProject.current = projectId;
+    setActivationError(null);
     setTransition("starting");
-    void startSandbox(projectId).then(settle);
+    void api<SandboxStatus>(`/projects/${projectId}/sandbox/start`, { method: "POST" })
+      .then(() => {
+        invalidate(keys.sandbox(projectId));
+        invalidate(keys.workspace(projectId));
+        invalidate(keys.serviceAccess(projectId));
+      }, (caught: unknown) => {
+        setActivationError(caught instanceof Error ? caught : new Error(String(caught)));
+      })
+      .then(settle);
   };
   const stop = () => {
     if (transition) return;
@@ -640,49 +522,71 @@ export default function Workspace() {
       .then(settle);
   };
 
+  // Visiting the Workspace is the intent to use it. Start an available owner-controlled sandbox once, and keep
+  // implementation states behind one loading screen. If the owner later stops it explicitly, do not undo that.
+  useEffect(() => {
+    autoStartedProject.current = null;
+    setActivationError(null);
+  }, [projectId]);
+  useEffect(() => {
+    if (running) {
+      autoStartedProject.current = projectId;
+      return;
+    }
+    const status = sandbox.data;
+    if (!isOwner || !status?.imageAvailable || transition || activationError || autoStartedProject.current === projectId) return;
+    autoStartedProject.current = projectId;
+    start();
+  }, [projectId, isOwner, running, sandbox.data?.state, sandbox.data?.imageAvailable, transition, activationError]);
+
+  const automaticallyStarting = Boolean(
+    isOwner
+    && !running
+    && sandbox.data?.imageAvailable
+    && !activationError
+    && autoStartedProject.current !== projectId,
+  );
+  const visibleTransition = transition ?? (automaticallyStarting ? "starting" : null);
+
   let stage: ReactNode;
-  if (!running) stage = isOwner
-    ? <Stopped status={sandbox.data} error={sandbox.error} starting={transition === "starting"} onStart={start} />
+  if (visibleTransition === "starting") stage = <WorkspaceLoading />;
+  else if (!running) stage = isOwner
+    ? <WorkspaceActivation
+        status={sandbox.data}
+        error={activationError ?? (sandbox.data ? null : sandbox.error)}
+        onStart={start}
+      />
     : <div className="ws-startup">
         <span className="ws-startup-mark">{icons.folder}</span>
         <p className="eyebrow">Project workspace</p>
         <h1>{sandbox.data?.state === "absent" ? "The sandbox has not been started" : "The sandbox is stopped"}</h1>
         <p className="muted">Only the project owner can start or stop the sandbox. Workspace pages open here while it is running.</p>
       </div>;
-  else if (file) {
-    stage = (
-      <FileView
-        key={file}
-        path={file}
-        refreshEvery={watch}
-        extra={<button type="button" className="link" title="Ask the Scribe for a change to this file" onClick={() => askScribe(projectId, { text: `In \`${file}\`: ` })}>{icons.quill} Ask the Scribe</button>}
-      />
-    );
-  } else stage = <WorkspaceShell />;
+  else stage = <WorkspaceShell />;
 
   return (
     <div className="ws">
       <h1 className="visually-hidden">Workspace</h1>
       <header className="ws-bar small">
         <div className="ws-where">
-          {/* On the left, over the edge its drawer opens from. It stays in place when the sandbox is off, so the switch beside it does not move when thrown. */}
+          {/* On the left, over the edge its panel opens from. It stays in place when the sandbox is off, so the switch beside it does not move when thrown. */}
           {canEditWorkspace ? <button
               type="button"
-              className={`small ws-tool ${filesOpen ? "on" : ""}`}
-              aria-expanded={filesOpen}
+              ref={filesToggle}
+              className={`small ws-tool ${filesShown ? "on" : ""}`}
+              aria-expanded={filesShown}
               aria-controls="workspace-files"
               disabled={!running}
-              title={running ? "The workspace's source files, read-only" : "The owner must start the sandbox before files can be browsed"}
-              onClick={() => setFilesOpen((value) => !value)}
+              title={running ? "The workspace's source files, read-only, beside the page" : "The owner must start the sandbox before files can be browsed"}
+              onClick={() => (filesShown ? closeFiles() : setFilesOpen(true))}
             >
               {icons.folder} Files
             </button> : null}
-          {file ? <button type="button" className="link" onClick={() => navigate(path(projectId, "workspace"))}>← Workspace</button> : null}
           {isOwner ? <SandboxSwitch
               status={sandbox.data}
               failed={Boolean(sandbox.error && !sandbox.data)}
               scribeBusy={scribeBusy}
-              transition={transition}
+              transition={visibleTransition}
               onStart={start}
               onStop={stop}
             /> : <span className="muted">{canEditWorkspace ? "Shared workspace editor" : "Interactive workspace pages"}</span>}
@@ -691,22 +595,10 @@ export default function Workspace() {
         {running && scribeBusy ? <span className="ws-activity" aria-hidden="true" /> : null}
       </header>
       <div className="ws-body">
-        <section className="ws-stage">{stage}</section>
-        {running && canEditWorkspace ? (
-          <FilesDrawer
-            shown={filesOpen}
-            nodes={nodes}
-            open={open}
-            active={file}
-            fresh={fresh}
-            error={tree.error}
-            loading={!tree.data}
-            onClose={() => setFilesOpen(false)}
-            onOpen={openFile}
-            onRefresh={() => invalidate(keys.workspace(projectId))}
-            onToggle={toggle}
-          />
+        {canEditWorkspace ? (
+          <FilesPanel shown={filesShown} file={file} scribeBusy={scribeBusy} onOpenFile={openFile} onCloseFile={closeFile} onClose={closeFiles} />
         ) : null}
+        <section className="ws-stage">{stage}</section>
       </div>
     </div>
   );
