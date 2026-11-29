@@ -8,7 +8,7 @@ import { hasExactBrowserOrigin, readBrowserUser } from "./auth/browser.ts";
 import type { AppDatabase } from "./db.ts";
 import { formatAddress, reserveProjectAddresses } from "./forum/addresses.ts";
 
-const researchObjectiveInput = z.object({
+export const researchObjectiveInput = z.object({
   label: z.string().trim().max(200).nullable().optional(),
   body: z.string().trim().min(1).max(100_000),
 }).strict();
@@ -38,7 +38,7 @@ function isUniqueViolation(error: unknown): boolean {
   return typeof error === "object" && error !== null && "code" in error && error.code === "23505";
 }
 
-async function insertResearchObjectives(
+export async function insertResearchObjectives(
   client: PoolClient,
   id: number,
   userId: number,

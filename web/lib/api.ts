@@ -86,6 +86,16 @@ export interface ResearchObjective {
   createdAt: string;
 }
 
+export interface ObjectiveDraft {
+  id: number;
+  messageId: number;
+  conversationId: number;
+  label: string | null;
+  body: string;
+  revision: number;
+  createdAt: string;
+}
+
 export interface BrowserSession {
   id: number;
   userId: number;

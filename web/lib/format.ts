@@ -48,6 +48,7 @@ const MESSAGES: Record<string, string> = {
   owner_required: "Only the installation owner can do that.",
   invalid_origin: "This page was opened from an address the server does not accept. Use the forum's own address.",
   draft_changed: "This draft changed or was published elsewhere. Check the latest version before trying again.",
+  draft_not_found: "That draft is no longer available.",
   invalid_input: "The server did not accept that input.",
   invalid_or_expired_link: "That sign-in link is invalid, already used, or expired.",
   invalid_or_expired_invite: "That project invitation is invalid, already used, or expired.",

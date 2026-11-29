@@ -345,6 +345,17 @@ export const forumDrafts = pgTable("forum_draft", {
   check("forum_draft_target_check", sql`(${table.threadId} is null and ${table.subforumId} is not null and ${table.title} is not null and ${table.replyTo} is null) or (${table.threadId} is not null and ${table.subforumId} is null and ${table.title} is null)`),
 ]);
 
+export const objectiveDrafts = pgTable("objective_draft", {
+  rowId: id("row_id").primaryKey().generatedAlwaysAsIdentity(),
+  messageId: id("message_id").notNull().references(() => messages.rowId, { onDelete: "cascade" }),
+  label: text("label"),
+  body: text("body").notNull(),
+  revision: integer("revision").notNull().default(1),
+}, (table) => [
+  index("objective_draft_message_idx").on(table.messageId),
+  check("objective_draft_body_check", sql`length(trim(${table.body})) > 0`),
+]);
+
 export const agentTurns = pgTable("agent_turn", {
   rowId: id("row_id").primaryKey().generatedAlwaysAsIdentity(),
   projectId: id("project_id").notNull().references(() => projects.rowId, { onDelete: "cascade" }),

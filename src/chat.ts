@@ -6,6 +6,7 @@ import type { AppDatabase } from "./db.ts";
 import type { AgentLog } from "./logging/agents.ts";
 import { addressExists, formatAddress, parseAddress } from "./forum/addresses.ts";
 import { saveForumDrafts, updateForumDraft } from "./forum/drafts.ts";
+import { saveObjectiveDrafts, updateObjectiveDraft } from "./forum/objective-drafts.ts";
 import { isProjectMember } from "./projects.ts";
 import type { ServiceAccess } from "./service-access/services.ts";
 import type { ProjectSandboxIdentity } from "./sandbox/lifecycle.ts";
@@ -95,6 +96,12 @@ export function describeScribeToolActivity(activity: ScribeToolActivity): string
       return "Reading your draft\u2026";
     case "edit_draft":
       return "Revising your draft\u2026";
+    case "draft_objective":
+      return "Drafting a research objective\u2026";
+    case "read_objective_draft":
+      return "Reading your objective draft\u2026";
+    case "edit_objective_draft":
+      return "Revising your objective draft\u2026";
     case "search_forum":
       return `Searching the forum${quoted(input.query) ? ` for ${quoted(input.query)}` : ""}…`;
     case "web_search":
@@ -340,7 +347,7 @@ export function createChatRoutes(database: AppDatabase, agentLog: AgentLog, serv
     });
     try {
       const historyResult = await database.pool.query<ScribeHistoryMessage>(
-        `select recent.role, concat_ws(E'\\n\\n', recent.body, drafts.content) as body from (
+        `select recent.role, concat_ws(E'\\n\\n', recent.body, drafts.content, objective_drafts.content) as body from (
            select row_id, role, body from message
             where conversation_id = $1 and project_id = $2
             order by row_id desc limit $3
@@ -349,7 +356,13 @@ export function createChatRoutes(database: AppDatabase, agentLog: AgentLog, serv
            select string_agg(concat_ws(E'\\n', coalesce(d.title, 'Reply to ' || coalesce(d.reply_to, 'thread:' || t.local_id)), d.body),
                              E'\\n\\n' order by d.row_id) as content
            from forum_draft d left join thread t on t.row_id = d.thread_id where d.message_id = recent.row_id
-         ) drafts on true order by recent.row_id`,
+         ) drafts on true
+         left join lateral (
+           select string_agg(concat_ws(E'\\n', coalesce('Research objective draft: ' || od.label, 'Research objective draft'), od.body),
+                             E'\\n\\n' order by od.row_id) as content
+           from objective_draft od where od.message_id = recent.row_id
+         ) objective_drafts on true
+         order by recent.row_id`,
         [conversationId, projectId, SCRIBE_HISTORY_MESSAGE_LIMIT],
       );
       const reply = await runScribe(
@@ -362,6 +375,7 @@ export function createChatRoutes(database: AppDatabase, agentLog: AgentLog, serv
         selection,
         workspaceProject,
         workspaceProject.canEditWorkspace,
+        actor.isOwner,
         serviceAccess,
         (activity) => {
           const current = activities.get(conversationId);
@@ -411,9 +425,16 @@ export function createChatRoutes(database: AppDatabase, agentLog: AgentLog, serv
           }
           drafts.push({ id: edit.id, threadId: edit.threadId });
         }
+        const objectiveDrafts = await saveObjectiveDrafts(completion, inserted.rows[0].id, reply.objectiveDrafts);
+        for (const edit of reply.objectiveEdits.sort((a, b) => a.id - b.id)) {
+          if (!await updateObjectiveDraft(completion, projectId, actor.id, edit.id, edit.revision, { label: edit.label, body: edit.body })) {
+            throw new Error("draft_changed");
+          }
+          objectiveDrafts.push({ id: edit.id });
+        }
         if (replyController.signal.aborted) throw new Error("scribe_stopped");
         await completion.query("commit");
-        return context.json({ message: inserted.rows[0], drafts }, 201);
+        return context.json({ message: inserted.rows[0], drafts, objectiveDrafts }, 201);
       } catch (error) {
         await completion.query("rollback").catch(() => undefined);
         throw error;

@@ -47,6 +47,11 @@
 .msg.scribe pre { font-size: 0.78rem; }
 .msg-actions { display: flex; flex-wrap: wrap; gap: 0.2rem 0.9rem; margin-top: 0.45rem; font-size: 0.8rem; opacity: 0; transition: opacity 0.12s; }
 .msg.scribe:hover .msg-actions, .msg.scribe:focus-within .msg-actions, .msg.scribe:last-of-type .msg-actions { opacity: 1; }
+.objective-draft { margin-top: 0.6rem; padding: 0.65rem 0.8rem; background: linear-gradient(180deg, var(--marble), var(--marble-2)); border: 1px solid var(--stone); border-inline-start: 3px solid var(--gold); border-radius: var(--radius); box-shadow: 0 1px 2px rgba(70, 45, 20, 0.06); }
+.objective-draft-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; margin-bottom: 0.4rem; }
+.objective-draft-head .draft-label { font-size: 0.78rem; padding: 0.06rem 0.45rem; }
+.objective-draft-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; margin-top: 0.55rem; }
+.objective-draft-form { margin-top: 0.35rem; }
 .msg.working { align-self: flex-start; display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 0.5rem; padding: 0.4rem 0.8rem; border: 1px solid #c9ddd6; border-radius: var(--radius); background: var(--verdigris-soft); color: var(--verdigris); font-size: 0.88rem; }
 .working-note { flex-basis: 100%; font-size: 0.76rem; }
 .chat-note { align-self: center; text-align: center; font-style: italic; font-size: 0.84rem; color: var(--muted); }

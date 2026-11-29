@@ -2,6 +2,7 @@ import path from "node:path";
 
 import { z } from "zod";
 
+import type { AppDatabase } from "../db.ts";
 import { runSandboxCommand } from "./execution.ts";
 import type { ProjectSandboxIdentity } from "./lifecycle.ts";
 
@@ -55,10 +56,12 @@ const catalogEntrySchema = z.object({
   description: z.string().min(1).max(240).nullable(),
 }).strict();
 
-export interface WorkspaceCatalog {
-  pages: Array<z.infer<typeof catalogEntrySchema>>;
-  modules: Array<z.infer<typeof catalogEntrySchema>>;
-}
+export const workspaceCatalogSchema = z.object({
+  pages: z.array(catalogEntrySchema).max(100),
+  modules: z.array(catalogEntrySchema).max(100),
+}).strict();
+
+export interface WorkspaceCatalog extends z.infer<typeof workspaceCatalogSchema> {}
 
 export type WorkspaceShellStatus = z.infer<typeof workspaceShellStatusSchema>;
 export type WorkspaceBuildReport = z.infer<typeof workspaceBuildReportSchema>;
@@ -179,10 +182,48 @@ export async function workspaceUsage(project: ProjectSandboxIdentity) {
   );
 }
 
-/** Reads the bounded, project-authored catalog injected into owner Scribe context. */
+/** Reads the bounded, project-authored catalog injected into Scribe and forum-agent context. */
 export async function readWorkspaceCatalog(project: ProjectSandboxIdentity): Promise<WorkspaceCatalog> {
-  return z.object({
-    pages: z.array(catalogEntrySchema).max(100),
-    modules: z.array(catalogEntrySchema).max(100),
-  }).strict().parse(await invoke(project, { operation: "catalog" }));
+  return workspaceCatalogSchema.parse(await invoke(project, { operation: "catalog" }));
+}
+
+/** Reads the last cached workspace catalog from project.settings for when the sandbox is asleep. */
+export async function readCachedWorkspaceCatalog(
+  database: AppDatabase,
+  projectId: number,
+): Promise<WorkspaceCatalog | null> {
+  const result = await database.pool.query<{ catalog: unknown }>(
+    `select settings -> 'workspaceCatalog' as catalog from project where row_id = $1`,
+    [projectId],
+  ).catch(() => null);
+  const parsed = workspaceCatalogSchema.safeParse(result?.rows[0]?.catalog);
+  return parsed.success ? parsed.data : null;
+}
+
+/** Stores a fresh workspace catalog snapshot in project.settings (best-effort). */
+export async function cacheWorkspaceCatalog(
+  database: AppDatabase,
+  projectId: number,
+  catalog: WorkspaceCatalog,
+): Promise<void> {
+  await database.pool.query(
+    `update project
+        set settings = jsonb_set(coalesce(settings, '{}'::jsonb), '{workspaceCatalog}', $2::jsonb, true)
+      where row_id = $1`,
+    [projectId, JSON.stringify(catalog)],
+  ).catch(() => undefined);
+}
+
+/** Reads the live workspace catalog when the sandbox is running, falling back to the cached snapshot when stopped. */
+export async function resolveWorkspaceCatalog(
+  database: AppDatabase,
+  project: ProjectSandboxIdentity,
+): Promise<WorkspaceCatalog | null> {
+  try {
+    const live = await readWorkspaceCatalog(project);
+    await cacheWorkspaceCatalog(database, project.projectId, live);
+    return live;
+  } catch {
+    return readCachedWorkspaceCatalog(database, project.projectId);
+  }
 }

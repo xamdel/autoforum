@@ -3,7 +3,7 @@
 
 import {
   api, encodeAddress,
-  type ForumDraft, type AddressPreview, type AgentRecord, type AgentRunnerStatus, type AgentTurn, type Backlink, type BrowserSession, type ChatMessage,
+  type ForumDraft, type ObjectiveDraft, type AddressPreview, type AgentRecord, type AgentRunnerStatus, type AgentTurn, type Backlink, type BrowserSession, type ChatMessage,
   type ChatgptAccess, type ClaudeCodeAccess, type Conversation, type McpCredential, type Member, type ModelApiKeyProvider, type Project, type SandboxStatus, type SearchHit, type Source,
   type ModelCatalogEntry, type ResearchObjective, type SourceExcerpt, type Subforum, type ThreadDetail, type ThreadSummary, type User, type WorkspaceEntry, type WorkspaceFile,
   type ServiceAccessStatus,
@@ -24,6 +24,7 @@ export const keys = {
   project: (id: number) => `p${id}/`,
   members: (id: number) => `p${id}/members`,
   objectives: (id: number) => `p${id}/objectives`,
+  objectiveDrafts: (id: number) => `p${id}/objective-drafts`,
   subforums: (id: number) => `p${id}/subforums`,
   drafts: (id: number) => `p${id}/drafts`,
   threads: (id: number) => `p${id}/threads`,
@@ -54,6 +55,10 @@ export const useMembers = (id: number | null) =>
 
 export const useObjectives = (id: number) =>
   useQuery(keys.objectives(id), () => api<{ objectives: ResearchObjective[] }>(`/projects/${id}/objectives`).then((result) => result.objectives));
+
+export const useObjectiveDrafts = (id: number, enabled: boolean) =>
+  useQuery(enabled ? keys.objectiveDrafts(id) : null, () =>
+    api<{ drafts: ObjectiveDraft[] }>(`/projects/${id}/objective-drafts`).then((result) => result.drafts), { every: 30_000 });
 
 export const useSubforums = (id: number) =>
   useQuery(keys.subforums(id), () => api<{ subforums: Subforum[] }>(`/projects/${id}/subforums`).then((result) => result.subforums));

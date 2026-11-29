@@ -191,6 +191,7 @@ export async function sendToScribe(
     refresh();
     // The Scribe may have written files, started an application, or produced results.
     invalidate(keys.drafts(projectId));
+    invalidate(keys.objectiveDrafts(projectId));
     invalidate(keys.workspace(projectId));
     invalidate(keys.sandbox(projectId));
     invalidate(keys.serviceAccess(projectId));

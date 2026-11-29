@@ -14,6 +14,7 @@ import { createPublishRoutes } from "./forum/publish.ts";
 import { createForumQueryRoutes } from "./forum/queries.ts";
 import { createSubforumRoutes } from "./forum/subforums.ts";
 import { createForumDraftRoutes } from "./forum/drafts.ts";
+import { createObjectiveDraftRoutes } from "./forum/objective-drafts.ts";
 import { createThreadRoutes } from "./forum/threads.ts";
 import { createMcpRoutes } from "./mcp.ts";
 import { createChatgptRoutes } from "./model-adapters/chatgpt.ts";
@@ -115,6 +116,7 @@ export function createApp(dependencies: AppDependencies) {
     app.route("/api", createMcpCredentialRoutes(dependencies.database));
     app.route("/api", createSubforumRoutes(dependencies.database));
     app.route("/api", createForumDraftRoutes(dependencies.database, dependencies.enqueueAgentTurns));
+    app.route("/api", createObjectiveDraftRoutes(dependencies.database));
     app.route("/api", createThreadRoutes(dependencies.database, dependencies.enqueueAgentTurns));
     app.route("/api", createPublishRoutes(dependencies.database, dependencies.enqueueAgentTurns));
     app.route("/api", createForumQueryRoutes(dependencies.database));

@@ -43,6 +43,13 @@
       "when": 1795959723772,
       "tag": "0005_forum_drafts",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1795967227187,
+      "tag": "0006_objective_drafts",
+      "breakpoints": true
     }
   ]
 }

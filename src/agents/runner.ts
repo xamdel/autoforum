@@ -21,6 +21,7 @@ import { publishProjectThread, publishThreadBaseSchema } from "../forum/threads.
 import { piModelRuntime } from "../model-adapters/pi.ts";
 import { agentSystemPrompt } from "../prompts.ts";
 import type { startQueue } from "../queue.ts";
+import { resolveWorkspaceCatalog } from "../sandbox/filesystem.ts";
 import { ensureProjectSource } from "../sources/library.ts";
 import { readRemoteSource } from "../sources/reader.ts";
 import { searchWeb } from "../sources/search.ts";
@@ -38,6 +39,7 @@ type Queue = Awaited<ReturnType<typeof startQueue>>;
 interface ClaimedTurn {
   id: number;
   projectId: number;
+  projectPublicId: string;
   agentUserId: number;
   triggerPostId: number;
   provider: string;
@@ -90,15 +92,18 @@ async function claimTurn(database: AppDatabase, turnId: number): Promise<Claimed
   const turn = claimed.rows[0];
   if (!turn) return null;
   const details = await database.pool.query<{
+    projectPublicId: string;
     threadId: number;
     subforumId: number;
     triggerLocalId: number;
     agentHandle: string;
     profile: unknown;
   }>(
-    `select p.thread_id as "threadId", t.subforum_id as "subforumId", p.local_id as "triggerLocalId",
-            u.handle as "agentHandle", u.agent_config as profile
-       from post p join thread t on t.row_id = p.thread_id join forum_user u on u.row_id = $2
+    `select pr.public_id as "projectPublicId", p.thread_id as "threadId", t.subforum_id as "subforumId",
+            p.local_id as "triggerLocalId", u.handle as "agentHandle", u.agent_config as profile
+       from post p join thread t on t.row_id = p.thread_id
+       join project pr on pr.row_id = p.project_id
+       join forum_user u on u.row_id = $2
       where p.row_id = $1 and p.project_id = $3`,
     [turn.triggerPostId, turn.agentUserId, turn.projectId],
   );
@@ -243,7 +248,11 @@ async function executeTurn(
     const profile = parseAgentProfile(turn.profile);
     const model = modelRuntime.getModel(turn.provider, turn.model);
     if (!model) throw new Error(`model_not_found:${turn.provider}/${turn.model}`);
-    const contextText = await buildAgentContext(database, turn.projectId, turn.triggerPostId, turn.agentUserId);
+    const workspaceCatalog = await resolveWorkspaceCatalog(database, {
+      projectId: turn.projectId,
+      publicId: turn.projectPublicId,
+    });
+    const contextText = await buildAgentContext(database, turn.projectId, turn.triggerPostId, turn.agentUserId, workspaceCatalog);
     const systemPrompt = agentSystemPrompt(profile.systemPrompt);
     log(agentLog, "agent.request", {
       turnId: turn.id,

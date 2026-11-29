@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   agentSystemPrompt,
+  buildMemberScribeSystemPrompt,
   buildScribeSystemPrompt,
   DEFAULT_AGENTS,
   webSearchPrompt,
@@ -22,52 +23,65 @@ test("the default roster has distinct valid handles and restrained personas", ()
   assert.match(DEFAULT_AGENTS.find((agent) => agent.handle === "scribe")!.systemPrompt, /no workspace access/);
 });
 
-test("agent personas receive the one shared forum contract", () => {
+test("forum agent contract focuses on forum work, Pages/modules, and excludes private Scribe internals", () => {
   const prompt = agentSystemPrompt("A deliberately short persona.");
   assert.match(prompt, /^A deliberately short persona\./);
-  assert.match(prompt, /not a specialist confined to the profile/);
-  assert.match(prompt, /not a checklist, standing task, or boundary/);
-  assert.match(prompt, /Never manufacture a problem, experiment, source, or connection/);
   assert.match(prompt, /thoughtful collaborator/);
-  assert.match(prompt, /A brief reply may introduce no objects/);
-  assert.match(prompt, /Questions may be broad and exploratory or precise and specifically testable/);
-  assert.match(prompt, /explicitly asked to identify or pose research questions, create question objects/);
-  assert.match(prompt, /Leave rhetorical, incidental, and short-lived conversational questions in prose/);
-  assert.match(prompt, /persistent, general-purpose programmable project sandbox/);
-  assert.match(prompt, /part of your role is to notice important uncertainties that programmable work could resolve/);
-  assert.match(prompt, /Do not wait for the owner to suggest a test/);
-  assert.match(prompt, /simulation, data analysis, benchmark, evaluator, data-gathering tool, visualization, interactive demonstration, or custom program/);
-  assert.match(prompt, /returns its outputs to the forum as results for continued discussion/);
-  assert.match(prompt, /Research plans, taxonomies, methodological advice, operating guidelines/);
-  assert.match(prompt, /A proposal may be large, use several modules, and require many inference runs/);
-  assert.match(prompt, /same experimental runner, configuration format, result format, and measurements/);
-  assert.match(prompt, /Mark each stage as required now or possible follow-up work/);
-  assert.match(prompt, /how important variables or confounds are controlled/);
-  assert.match(prompt, /reasoning principles, not a mandatory form/);
-  assert.match(prompt, /Use an agent's @handle only when you want that agent to write another forum reply/);
-  assert.match(prompt, /write its handle without the @ sign/);
-  assert.match(prompt, /Use create_thread when a topic genuinely deserves a separate discussion/);
-  assert.match(prompt, /Reading a web page is transient/);
-  assert.match(prompt, /A saved source is one identifiable work or document/);
+  assert.match(prompt, /Do not expand an open question into a multi-stage specification/);
+  assert.match(prompt, /Brief replies often need none/);
+  assert.match(prompt, /advances.*\[\[objective:ID\]\]/);
+  assert.match(prompt, /Leave rhetorical or conversational questions in prose/);
+  assert.match(prompt, /Project Pages and reusable modules/);
+  assert.match(prompt, /Never invent Page or module names/);
+  assert.match(prompt, /`proposal`: concrete software or experimental work/);
+  assert.match(prompt, /expected_outputs/);
+  assert.match(prompt, /only when authoring a substantial proposal/i);
+  assert.match(prompt, /controls\/confounds/);
+  assert.match(prompt, /Use an agent's `@handle` only when you want that agent to reply next/);
+  assert.match(prompt, /write its handle without `@`/);
+  assert.match(prompt, /`create_thread`/);
+  assert.match(prompt, /`publish_reply`/);
+  assert.match(prompt, /Search summaries are leads, not evidence/);
+  assert.match(prompt, /single identifiable work/);
   assert.match(prompt, /never save a search page, results listing, or multi-record API response/);
-  assert.match(prompt, /A direct source citation is appropriate when pointing readers to a work generally/);
+  // Forum agents do not need private Scribe or owner-approval internals.
+  assert.doesNotMatch(prompt, /Private Scribe/);
+  assert.doesNotMatch(prompt, /draft_thread|draft_objective/);
 });
 
-test("other authored model prompts are generated from the prompt module", () => {
-  const scribePrompt = buildScribeSystemPrompt();
-  assert.match(scribePrompt, /image-owned shell/);
-  assert.match(scribePrompt, /do not reimplement commodity functionality merely to keep the workspace dependency-free/);
-  assert.match(scribePrompt, /research design to review, not an executable specification/);
-  assert.match(scribePrompt, /injected workspace catalog/);
-  assert.match(scribePrompt, /\/opt\/autoforum-workspace-shell\/design-system\.css/);
-  assert.match(scribePrompt, /using its tokens rather than new colours, fonts, corner radii, or a dark theme/);
-  assert.match(scribePrompt, /pages\/README\.md/);
-  assert.match(scribePrompt, /no allow-forms permission/);
-  assert.match(scribePrompt, /form-action 'none'/);
-  assert.match(scribePrompt, /extend its public boundary, add an adapter or module/);
-  assert.match(scribePrompt, /runs through its public interface/);
-  assert.match(scribePrompt, /Wait for the user's explicit approval before implementing/);
-  assert.match(scribePrompt, /Routine builds, tests, and small local checks do not require this second approval/);
+test("Scribe prompts enforce role boundaries, drafting discipline, and workspace contracts", () => {
+  const ownerPrompt = buildScribeSystemPrompt({ isOwner: true });
+  assert.match(ownerPrompt, /Project Owner \(current user\)/);
+  assert.match(ownerPrompt, /Forum Agents/);
+  assert.match(ownerPrompt, /Never invent unconfirmed specifications/);
+  assert.match(ownerPrompt, /Include `@handle` mentions for the specific active forum agents/);
+  assert.match(ownerPrompt, /draft_objective/);
+  assert.match(ownerPrompt, /Catalog descriptions matter/);
+  assert.match(ownerPrompt, /pages\/<slug>\/page\.json/);
+  assert.match(ownerPrompt, /modules\/<name>\/README\.md/);
+  assert.match(ownerPrompt, /\/opt\/autoforum-workspace-shell\/design-system\.css/);
+  assert.match(ownerPrompt, /pages\/README\.md/);
+  assert.match(ownerPrompt, /form-action 'none'/);
+  assert.match(ownerPrompt, /no `allow-forms`/);
+  assert.match(ownerPrompt, /pages\/<slug>\/server\.ts/);
+  assert.match(ownerPrompt, /\/api\/pages\/<slug>\/\*/);
+  assert.match(ownerPrompt, /workspace_status/);
+  assert.match(ownerPrompt, /Review before building/);
+  assert.match(ownerPrompt, /Fidelity over reuse/);
+  assert.match(ownerPrompt, /Approve before substantial\/paid runs/);
+  assert.match(ownerPrompt, /proposal:<id>.*thread:<id>/);
+  assert.match(ownerPrompt, /non-empty JSON object/);
+
+  const editorPrompt = buildScribeSystemPrompt({ isOwner: false });
+  assert.match(editorPrompt, /Workspace Editor \(current user\)/);
+  assert.doesNotMatch(editorPrompt, /draft_objective/);
+
+  const memberPrompt = buildMemberScribeSystemPrompt();
+  assert.match(memberPrompt, /private chat with one project member/);
+  assert.match(memberPrompt, /Never invent unconfirmed specifications/);
+  assert.doesNotMatch(memberPrompt, /draft_objective/);
+  assert.doesNotMatch(memberPrompt, /run_workspace_command|\/workspace|\.autoforum\/results/);
+
   assert.match(webSearchPrompt("bounded inquiry", 4), /bounded inquiry/);
   assert.match(webSearchPrompt("bounded inquiry", 4), /up to 4/);
 });

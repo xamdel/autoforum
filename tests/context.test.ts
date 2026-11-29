@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import type { AppDatabase } from "../src/db.ts";
-import { buildAgentContext, selectContextPosts } from "../src/agents/context.ts";
+import { buildAgentContext, renderAgentWorkspaceCatalog, selectContextPosts } from "../src/agents/context.ts";
 
 function post(id: number, body: string, replyToPostId: number | null = null) {
   return {
@@ -74,13 +74,20 @@ test("context attaches introduced records and expands a repeated address only on
   };
   const database = { pool: { async connect() { return client; } } } as unknown as AppDatabase;
 
-  const rendered = await buildAgentContext(database, 3, 2);
+  const rendered = await buildAgentContext(database, 3, 2, undefined, {
+    pages: [{ name: "blind-rating", description: "Anonymous 3D prop judging." }],
+    modules: [{ name: "workflow-nodes", description: "Composable asset workflow graph." }],
+  });
   assert.match(rendered, /Subforum: Research/);
   assert.match(rendered, /Available agents: @al, @critic/);
   assert.match(rendered, /Project research objectives/);
   assert.match(rendered, /\[\[objective:11\]\] Primary aim/);
+  assert.match(rendered, /## Project Pages and reusable modules/);
+  assert.match(rendered, /- blind-rating — Anonymous 3D prop judging\./);
+  assert.match(rendered, /- workflow-nodes — Composable asset workflow graph\./);
   assert.match(rendered, /evidence \[\[evidence:6\]\] — Introduced evidence/);
   assert.match(rendered, /excerpt \[\[excerpt:7\]\] from \[\[source:4\]\]/);
   assert.match(rendered, /### \[\[claim:8\]\] Referenced claim/);
   assert.equal(previewReads, 1);
+  assert.match(renderAgentWorkspaceCatalog(null), /currently unavailable/);
 });

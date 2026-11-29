@@ -7,19 +7,19 @@
 
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { type AgentRecord, type ChatMessage, type Conversation, type ForumDraft, type ThinkingLevel } from "../lib/api.ts";
+import { api, type AgentRecord, type ChatMessage, type Conversation, type ForumDraft, type ObjectiveDraft, type ResearchObjective, type ThinkingLevel } from "../lib/api.ts";
 import { describeError, plural } from "../lib/format.ts";
-import { invalidate } from "../lib/query.ts";
+import { invalidate, setQueryData } from "../lib/query.ts";
 import { addressLink, forumDraftPath, useRoute } from "../lib/router.ts";
 import { Markdown, plainLine } from "../components/Markdown.tsx";
 import { ModelPicker } from "../components/ModelPicker.tsx";
 import { SmartTextarea } from "../components/SmartTextarea.tsx";
 import {
-  copyText, Dots, flash, icons, KindIcon, PanelFrame, Popover, Time, Timer, useAutoGrow,
+  copyText, Dots, flash, flashFailure, icons, KindIcon, PanelFrame, Popover, Time, Timer, useAutoGrow,
 } from "../components/ui.tsx";
 import { hideScribe, revealForumDraft } from "../state/dock.ts";
 import { useProject } from "../state/project.tsx";
-import { keys, useAgents, useConversations, useForumDrafts, useMessages, useModelApiKeys, usePreview } from "../state/queries.ts";
+import { keys, useAgents, useConversations, useForumDrafts, useMessages, useModelApiKeys, useObjectiveDrafts, usePreview } from "../state/queries.ts";
 import {
   chat, dismissFailure, modelIsSet, scribeModel, scribeModelNeedsDefault, selectChat, sendToScribe, setScribeModel, stopScribe, takePrefill, type ScribeModel,
 } from "../state/scribe.ts";
@@ -90,9 +90,114 @@ export function ModelForm({ model, agents, showAgentShortcuts = false, update = 
 
 // ---------------------------------------------------------------------------------------------- messages
 
-const Message = memo(function Message({ message, drafts, projectId }: {
+function InlineObjectiveDraft({ draft, projectId }: { draft: ObjectiveDraft; projectId: number }) {
+  const [edit, setEdit] = useState<{ label: string; body: string; revision: number } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const endpoint = `/projects/${projectId}/objective-drafts/${draft.id}`;
+
+  async function save() {
+    if (!edit || busy) return;
+    const label = edit.label.trim() || null;
+    const body = edit.body.trim();
+    if (!body) return;
+    setBusy(true);
+    try {
+      await api(endpoint, { method: "PATCH", json: { label, body, revision: edit.revision } });
+      setQueryData<ObjectiveDraft[]>(keys.objectiveDrafts(projectId), (list) => list?.map((row) =>
+        row.id === draft.id ? { ...row, label, body, revision: edit.revision + 1 } : row));
+      setEdit(null);
+    } catch (error) {
+      flashFailure(error);
+    } finally {
+      invalidate(keys.objectiveDrafts(projectId));
+      setBusy(false);
+    }
+  }
+
+  async function publish() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const result = await api<{ objective: ResearchObjective }>(`${endpoint}/publish`, {
+        method: "POST",
+        json: { revision: draft.revision },
+      });
+      setQueryData<ObjectiveDraft[]>(keys.objectiveDrafts(projectId), (list) => list?.filter((row) => row.id !== draft.id));
+      invalidate(keys.objectives(projectId));
+      invalidate(keys.objectiveDrafts(projectId));
+      flash(`Added research objective ${result.objective.address}`, "ok");
+    } catch (error) {
+      flashFailure(error);
+      invalidate(keys.objectiveDrafts(projectId));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function discard() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await api(endpoint, { method: "DELETE" });
+      setQueryData<ObjectiveDraft[]>(keys.objectiveDrafts(projectId), (list) => list?.filter((row) => row.id !== draft.id));
+      invalidate(keys.objectiveDrafts(projectId));
+    } catch (error) {
+      flashFailure(error);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="objective-draft" aria-label="Research objective draft">
+      <header className="objective-draft-head">
+        <span className="draft-label">Objective draft</span>
+        {!edit && draft.label ? <strong>{draft.label}</strong> : null}
+      </header>
+      {edit ? (
+        <form className="form objective-draft-form" onSubmit={(event) => { event.preventDefault(); void save(); }}>
+          <label>
+            Short title <span className="muted">(optional)</span>
+            <input
+              autoFocus
+              maxLength={200}
+              value={edit.label}
+              onChange={(event) => setEdit({ ...edit, label: event.target.value })}
+            />
+          </label>
+          <label>
+            Objective
+            <textarea
+              required
+              rows={3}
+              maxLength={100_000}
+              value={edit.body}
+              onChange={(event) => setEdit({ ...edit, body: event.target.value })}
+            />
+          </label>
+          <div className="row">
+            <button type="submit" className="primary" disabled={busy || !edit.body.trim()}>Save draft</button>
+            <button type="button" disabled={busy} onClick={() => setEdit(null)}>Cancel</button>
+          </div>
+        </form>
+      ) : (
+        <>
+          <Markdown text={draft.body} />
+          <footer className="objective-draft-actions">
+            <button type="button" className="primary" disabled={busy} onClick={() => void publish()}>Add objective</button>
+            <button type="button" disabled={busy} onClick={() => setEdit({ label: draft.label ?? "", body: draft.body, revision: draft.revision })}>Edit</button>
+            <button type="button" className="link" disabled={busy} onClick={() => void discard()}>Discard</button>
+          </footer>
+        </>
+      )}
+    </section>
+  );
+}
+
+const Message = memo(function Message({ message, drafts, objectiveDrafts, projectId }: {
   message: ChatMessage;
   drafts: ForumDraft[];
+  objectiveDrafts: ObjectiveDraft[];
   projectId: number;
 }) {
   if (message.role === "system") return <div className="chat-note">{message.body}</div>;
@@ -107,6 +212,9 @@ const Message = memo(function Message({ message, drafts, projectId }: {
     <article className="msg scribe">
       <div className="msg-who">{icons.quill} Scribe <span className="muted"><Time at={message.createdAt} /></span></div>
       <Markdown text={message.body} />
+      {objectiveDrafts.map((draft) => (
+        <InlineObjectiveDraft key={draft.id} draft={draft} projectId={projectId} />
+      ))}
       <div className="msg-actions">
         <button type="button" className="link" onClick={() => void copyText(message.body)}>Copy</button>
         {drafts.map((draft) => (
@@ -224,6 +332,7 @@ function ConversationView({ selected, conversation, agents }: { selected: number
   };
 
   const drafts = useForumDrafts(projectId);
+  const objectiveDrafts = useObjectiveDrafts(projectId, isOwner);
 
   return (
     <div className="chat">
@@ -250,7 +359,15 @@ function ConversationView({ selected, conversation, agents }: { selected: number
             </div>
           </div>
         ) : null}
-        {list.map((message) => <Message key={message.id} message={message} drafts={(drafts.data ?? []).filter((draft) => draft.messageId === message.id)} projectId={projectId} />)}
+        {list.map((message) => (
+          <Message
+            key={message.id}
+            message={message}
+            drafts={(drafts.data ?? []).filter((draft) => draft.messageId === message.id)}
+            objectiveDrafts={(objectiveDrafts.data ?? []).filter((draft) => draft.messageId === message.id)}
+            projectId={projectId}
+          />
+        ))}
         {waitingToShow ? <div className="msg mine sending"><Markdown text={pending.body} /></div> : null}
         {running ? (
           <div className="msg working" role="status">
