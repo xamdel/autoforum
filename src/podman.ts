@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { rm } from "node:fs/promises";
+import { unlink } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -134,10 +134,16 @@ export async function restartIdlePodmanMachine(platform = process.platform): Pro
   if (staleSocketTarget) {
     for (let attempt = 0; attempt < 40; attempt += 1) {
       try {
-        await rm(staleSocketTarget, { force: true });
+        // On Windows rm() may fail in lstat on an AF_UNIX reparse point.
+        // Unlink the validated directory entry directly after stopping its machine.
+        await unlink(staleSocketTarget);
         cleanupError = undefined;
         break;
       } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+          cleanupError = undefined;
+          break;
+        }
         cleanupError = error;
         await delay(250);
       }
@@ -145,6 +151,9 @@ export async function restartIdlePodmanMachine(platform = process.platform): Pro
   }
   // Do not leave the user's machine stopped even if Windows never releases the stale socket.
   await runPodman("machine_start", ["machine", "start", "--quiet"]);
-  if (cleanupError) throw new Error("podman_machine_stale_socket_removal_failed", { cause: cleanupError });
+  if (cleanupError) {
+    const detail = cleanupError instanceof Error ? cleanupError.message : String(cleanupError);
+    throw new Error(`podman_machine_stale_socket_removal_failed:${detail}`, { cause: cleanupError });
+  }
   await verifyPodmanCli();
 }

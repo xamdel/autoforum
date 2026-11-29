@@ -363,19 +363,51 @@ async function startIfStopped(container: Docker.Container): Promise<void> {
 }
 
 export async function startProjectSandbox(project: ProjectSandboxIdentity, serviceAccess?: SandboxServiceAccess) {
-  return await serializeProjectLifecycle(project, async () => {
-    const engine = createContainerEngine();
-    await engine.ping();
-    const resources = await ensureProjectResources(engine, project, serviceAccess);
-    await startIfStopped(resources.sidecar);
-    await connectServiceBroker(project, resources.sidecar, serviceAccess);
-    await startIfStopped(resources.sandbox);
-    return await projectSandboxStatus(project, engine);
+  return await serializeProjectLifecycle(project, () => startResources(project, serviceAccess));
+}
+
+async function startResources(project: ProjectSandboxIdentity, serviceAccess?: SandboxServiceAccess) {
+  const engine = createContainerEngine();
+  await engine.ping();
+  const resources = await ensureProjectResources(engine, project, serviceAccess);
+  await startIfStopped(resources.sidecar);
+  await connectServiceBroker(project, resources.sidecar, serviceAccess);
+  await startIfStopped(resources.sandbox);
+  return await projectSandboxStatus(project, engine);
+}
+
+export async function pagesEnabled(database: AppDatabase, project: ProjectSandboxIdentity): Promise<boolean> {
+  const result = await database.pool.query(
+    "select coalesce(settings->'pagesEnabled', 'true'::jsonb) = 'true'::jsonb as enabled from project where row_id = $1",
+    [project.projectId],
+  );
+  return result.rows[0]?.enabled === true;
+}
+
+async function setPagesEnabled(database: AppDatabase, project: ProjectSandboxIdentity, enabled: boolean) {
+  await database.pool.query(
+    "update project set settings = jsonb_set(settings, '{pagesEnabled}', to_jsonb($2::boolean)) where row_id = $1",
+    [project.projectId, enabled],
+  );
+}
+
+/** Automatic opening and owner changes use the same lifecycle queue. */
+export async function prepareProjectPages(database: AppDatabase, project: ProjectSandboxIdentity, serviceAccess?: SandboxServiceAccess) {
+  return serializeProjectLifecycle(project, async () => {
+    if (!await pagesEnabled(database, project)) throw new Error("pages_disabled");
+    try {
+      return await getProjectPreviewTarget(project);
+    } catch (error) {
+      if (!(error instanceof Error) || !["sandbox_not_created", "sandbox_not_running", "sandbox_image_outdated"].includes(error.message)) throw error;
+    }
+    await startResources(project, serviceAccess);
+    return getProjectPreviewTarget(project);
   });
 }
 
-export async function stopProjectSandbox(project: ProjectSandboxIdentity) {
+export async function stopProjectSandbox(project: ProjectSandboxIdentity, beforeStop?: () => Promise<void>) {
   return await serializeProjectLifecycle(project, async () => {
+    await beforeStop?.();
     const engine = createContainerEngine();
     const sandbox = await findRoleContainer(engine, project, "sandbox");
     const sidecar = await findRoleContainer(engine, project, "network");
@@ -500,8 +532,9 @@ export async function resetProjectPreview(project: ProjectSandboxIdentity) {
   });
 }
 
-export async function resetProjectSandbox(project: ProjectSandboxIdentity) {
+export async function resetProjectSandbox(project: ProjectSandboxIdentity, beforeReset?: () => Promise<void>) {
   await serializeProjectLifecycle(project, async () => {
+    await beforeReset?.();
     const engine = createContainerEngine();
     const resource = projectSandboxResourceNames(project.publicId);
     for (const role of ["sandbox", "network"]) {
@@ -573,7 +606,7 @@ export function createSandboxLifecycleRoutes(database: AppDatabase, options: {
   routes.get("/projects/:projectId/sandbox", async (context) => {
     const project = await authorizedProject(context, database, false);
     if (typeof project === "string") return authorizationResponse(context, project);
-    try { return context.json(await projectSandboxStatus(project)); }
+    try { return context.json({ ...await projectSandboxStatus(project), pagesEnabled: await pagesEnabled(database, project) }); }
     catch (error) { return engineFailure(context, error); }
   });
 
@@ -581,7 +614,13 @@ export function createSandboxLifecycleRoutes(database: AppDatabase, options: {
     if (!hasExactBrowserOrigin(context)) return context.json({ error: "invalid_origin" }, 403);
     const project = await authorizedProject(context, database);
     if (typeof project === "string") return authorizationResponse(context, project);
-    try { return context.json(await startProjectSandbox(project, options.serviceAccess?.(project))); }
+    try {
+      return context.json(await serializeProjectLifecycle(project, async () => {
+        const status = await startResources(project, options.serviceAccess?.(project));
+        await setPagesEnabled(database, project, true);
+        return status;
+      }));
+    }
     catch (error) { return engineFailure(context, error); }
   });
 
@@ -590,7 +629,7 @@ export function createSandboxLifecycleRoutes(database: AppDatabase, options: {
     const project = await authorizedProject(context, database);
     if (typeof project === "string") return authorizationResponse(context, project);
     try {
-      const status = await stopProjectSandbox(project);
+      const status = await stopProjectSandbox(project, () => setPagesEnabled(database, project, false));
       options.onStopped?.(project);
       return context.json(status);
     }
@@ -611,7 +650,7 @@ export function createSandboxLifecycleRoutes(database: AppDatabase, options: {
     const input = await context.req.json().catch(() => null) as { confirmation?: unknown } | null;
     if (input?.confirmation !== "RESET") return context.json({ error: "reset_confirmation_required" }, 400);
     try {
-      await resetProjectSandbox(project);
+      await resetProjectSandbox(project, () => setPagesEnabled(database, project, false));
       options.onStopped?.(project);
       return context.json({ state: "absent" });
     } catch (error) {

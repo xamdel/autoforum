@@ -367,7 +367,7 @@ function ScribeSettings({ agents }: { agents: AgentRecord[] }) {
     <>
       <PaneHeader
         title="The Scribe"
-        lede="Your assistant, in the panel beside every page (Ctrl+J): it reads the forum and sources, drafts posts for you to publish, and builds and runs things in the project sandbox. The saved model also powers each member's private research Scribe, which has no workspace access."
+        lede="Your assistant, in the panel beside every page (Ctrl+J): it reads the forum and sources, drafts posts for you to publish, and helps project editors build Pages. The saved model powers each member's private Scribe."
       />
       <div className="card scribe-settings">
         <ModelForm

@@ -330,6 +330,21 @@ export const messages = pgTable("message", {
   check("message_body_check", sql`length(trim(${table.body})) > 0`),
 ]);
 
+export const forumDrafts = pgTable("forum_draft", {
+  rowId: id("row_id").primaryKey().generatedAlwaysAsIdentity(),
+  messageId: id("message_id").notNull().references(() => messages.rowId, { onDelete: "cascade" }),
+  threadId: id("thread_id").references(() => threads.rowId, { onDelete: "cascade" }),
+  subforumId: id("subforum_id").references(() => subforums.rowId, { onDelete: "cascade" }),
+  title: text("title"),
+  tags: text("tags").array().notNull().default(sql`'{}'::text[]`),
+  body: text("body").notNull(),
+  replyTo: text("reply_to"),
+  revision: integer("revision").notNull().default(1),
+}, (table) => [
+  index("forum_draft_message_idx").on(table.messageId),
+  check("forum_draft_target_check", sql`(${table.threadId} is null and ${table.subforumId} is not null and ${table.title} is not null and ${table.replyTo} is null) or (${table.threadId} is not null and ${table.subforumId} is null and ${table.title} is null)`),
+]);
+
 export const agentTurns = pgTable("agent_turn", {
   rowId: id("row_id").primaryKey().generatedAlwaysAsIdentity(),
   projectId: id("project_id").notNull().references(() => projects.rowId, { onDelete: "cascade" }),

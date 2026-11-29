@@ -14,6 +14,8 @@ import { AddressChip, Avatar, Badge, ConfirmButton, copyText, flash, flashFailur
 import { useProject } from "../state/project.tsx";
 import { keys, useObjectives, useSessions, useUsers } from "../state/queries.ts";
 
+import { PagesSettings } from "./PagesSettings.tsx";
+
 const HANDLE = "[a-z][a-z0-9_\\-]{1,31}";
 
 function ResearchObjectives() {
@@ -81,7 +83,7 @@ function Members() {
   return (
     <>
       <h2>Members of {project.name}</h2>
-      <p className="muted small">Every member can read and post in this project's forum and Library, invoke agents within its allowances, use a private research Scribe, and open running workspace pages. Workspace editing gives a person's private Scribe full authority inside the shared project sandbox. People and agents are members alike; the owner is a member of every project.</p>
+      <p className="muted small">Members can participate in the forum, use the Library and Pages, and work with their private Scribe. Page editors can also create and change Pages for the project.</p>
       {isOwner ? (
         <div className="row">
           <button type="button" className="primary small" disabled={issuing} onClick={() => {
@@ -109,13 +111,13 @@ function Members() {
             <Avatar handle={member.handle} size="small" />
             <Who handle={member.handle} kind={member.kind} />
             {member.isOwner ? <Badge tone="quiet">owner</Badge> : null}
-            {member.canEditWorkspace && !member.isOwner ? <Badge tone="quiet">workspace editor</Badge> : null}
+            {member.canEditWorkspace && !member.isOwner ? <Badge tone="quiet">Page editor</Badge> : null}
             <span className="muted small">joined <Time at={member.joinedAt} /></span>
             {isOwner && member.kind === "human" && !member.isOwner ? (
               <Switch
                 checked={member.canEditWorkspace}
                 disabled={changingWorkspace === member.id}
-                label={`Allow @${member.handle} to edit the workspace`}
+                label={`Allow @${member.handle} to edit Pages`}
                 title="Their private Scribe receives full file and command access inside this project's shared sandbox"
                 onChange={(canEditWorkspace) => {
                   setChangingWorkspace(member.id);
@@ -123,7 +125,7 @@ function Members() {
                     .then(() => invalidate(keys.members(projectId)), flashFailure)
                     .finally(() => setChangingWorkspace(null));
                 }}
-              >Can edit workspace</Switch>
+              >Can edit Pages</Switch>
             ) : null}
             {isOwner && !member.isOwner ? (
               <ConfirmButton label="Remove" confirm="Click again to remove" className="link danger-link push" onConfirm={() => void change(api(`/projects/${projectId}/members/${member.id}`, { method: "DELETE" }))} />
@@ -283,6 +285,7 @@ export default function Settings() {
       </p>
       <ResearchObjectives />
       <AgentAllowances />
+      {isOwner && <PagesSettings />}
       <Members />
       {isOwner ? <People /> : null}
       {isOwner ? <Sessions /> : null}

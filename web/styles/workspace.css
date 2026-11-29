@@ -114,3 +114,11 @@
   .ws-files-source { width: auto !important; flex: 1 1 0; border-left: 0; border-top: 1px solid var(--stone-dark); }
   .ws-files-resize { display: none; }
 }
+
+.pages-index { max-width: 65rem; margin: 0 auto; }
+.pages-list { display: grid; gap: .8rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); }
+.page-link { display: grid; align-content: start; gap: .4rem; padding: 1rem; text-decoration: none; }
+.ws > .live-view { flex: 1; min-height: 0; }
+
+.settings-files { height: min(70vh, 40rem); }
+.settings-files .ws-files { max-width: 100%; }

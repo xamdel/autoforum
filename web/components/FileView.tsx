@@ -2,7 +2,7 @@
 // themselves; everything else is read-only text with its syntax coloured (Code.tsx). Browser pages are rendered by
 // the image-owned workspace shell.
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import "../styles/files.css";
 
@@ -20,24 +20,6 @@ const IMAGES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jp
 
 export const downloadHref = (projectId: number, path: string) => `/api/projects/${projectId}/workspace/download?path=${encodeURIComponent(path)}`;
 
-const PREVIEW_STARTING = new Set(["sandbox_not_created", "sandbox_not_running", "sandbox_preview_unavailable"]);
-
-function previewIsStarting(error: unknown): boolean {
-  return error instanceof ApiError && PREVIEW_STARTING.has(error.code);
-}
-
-export function WorkspaceLoading() {
-  return (
-    <div className="ws-loading" role="status" aria-live="polite">
-      <span className="ws-loading-spinner" aria-hidden="true" />
-      <span>
-        <strong>Preparing workspace</strong>
-        <small>Starting its isolated sandbox and waiting for pages to become ready…</small>
-      </span>
-    </div>
-  );
-}
-
 export function startSandbox(projectId: number): Promise<void> {
   return api(`/projects/${projectId}/sandbox/start`, { method: "POST" }).then(() => {
     invalidate(keys.sandbox(projectId));
@@ -47,10 +29,11 @@ export function startSandbox(projectId: number): Promise<void> {
 }
 
 function Unavailable({ error, path }: { error: Error; path: string }) {
-  const { projectId } = useProject();
+  const { projectId, isOwner } = useProject();
   const [starting, setStarting] = useState(false);
   const code = error instanceof ApiError ? error.code : error.message;
   if (code.includes("sandbox_not_running") || code.includes("sandbox_not_created")) {
+    if (!isOwner) return <div className="empty">This file is temporarily unavailable.</div>;
     return (
       <div className="empty">
         <p>The sandbox is not running, so <code>{path}</code> cannot be read.</p>
@@ -62,51 +45,6 @@ function Unavailable({ error, path }: { error: Error; path: string }) {
   }
   if (/ENOENT|not_found|no such file/i.test(code)) return <div className="empty">There is no <code>{path}</code> in the workspace (any more).</div>;
   return <div className="empty error">{describeError(error)}</div>;
-}
-
-/** The image-owned workspace shell, reached only through the isolated preview gateway. */
-export function WorkspaceShell() {
-  const { projectId } = useProject();
-  const [shown, setShown] = useState<string | null>(null);
-  const [error, setError] = useState("");
-  const [reload, setReload] = useState(0);
-
-  useEffect(() => {
-    let active = true;
-    let timer: number | undefined;
-    let attempts = 0;
-    setError("");
-    setShown(null);
-    const open = () => {
-      api<{ url: string }>(`/projects/${projectId}/preview/launch`, { method: "POST" })
-        .then((result) => active && setShown(result.url), (caught: unknown) => {
-          attempts += 1;
-          if (active && previewIsStarting(caught) && attempts < 45) {
-            timer = window.setTimeout(open, 1_000);
-          } else if (active) {
-            setError(describeError(caught));
-          }
-        });
-    };
-    open();
-    return () => {
-      active = false;
-      if (timer !== undefined) window.clearTimeout(timer);
-    };
-  }, [projectId, reload]);
-
-  return (
-    <div className="live-view">
-      {shown ? (
-        <iframe key={shown} title="Project workspace" src={shown} sandbox="allow-scripts allow-same-origin allow-downloads" referrerPolicy="no-referrer" />
-      ) : error ? (
-        <div className="live-gate">
-          <p className="error-text" role="alert">{error}</p>
-          <button type="button" onClick={() => setReload((value) => value + 1)}>Try again</button>
-        </div>
-      ) : <WorkspaceLoading />}
-    </div>
-  );
 }
 
 function Body({ file, source }: { file: WorkspaceFile; source: boolean }) {

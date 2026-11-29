@@ -73,6 +73,11 @@ button.tag-plus:hover { color: var(--ink); border-color: var(--gold); background
 .respondents .who { font-weight: 600; margin-left: 0.3rem; }
 
 .post { background: linear-gradient(180deg, var(--marble), var(--marble-2)); border: 1px solid var(--stone); border-radius: var(--radius); padding: 0.75rem 1.1rem 0.7rem; margin-bottom: 0.8rem; box-shadow: var(--shadow); scroll-margin: 5rem; transition: box-shadow 0.4s; }
+.post.forum-draft { border-inline-start: 4px solid var(--gold); }
+.draft-label { background: var(--gold-soft); color: var(--ink); border: 1px solid var(--gold); border-radius: var(--radius); padding: 0.12rem 0.55rem; font-family: var(--display); font-size: 1rem; }
+.forum-draft .thread-head h2 { margin: 0.7rem 0 0.3rem; }
+.forum-draft .form { margin-top: 0.65rem; }
+.post.forum-draft > footer { opacity: 1; }
 .post.by-agent { border-left: 4px solid var(--tyrian); background: linear-gradient(180deg, #fcf8f6, #f6eff0); }
 .post.highlight, .record.highlight { box-shadow: 0 0 0 2px var(--gold), var(--shadow); }
 .post > header { display: flex; gap: 0.5rem; align-items: center; font-size: 0.9rem; flex-wrap: wrap; padding-bottom: 0.45rem; border-bottom: 1px solid #ebe1cf; }

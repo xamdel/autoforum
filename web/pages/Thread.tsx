@@ -11,6 +11,7 @@ import { plural } from "../lib/format.ts";
 import { invalidate, peekQuery } from "../lib/query.ts";
 import { link, navigate, path, useRoute } from "../lib/router.ts";
 import { stopTurn } from "../chrome/AgentsNav.tsx";
+import { ForumDrafts } from "../components/ForumDrafts.tsx";
 import { Markdown, plainLine } from "../components/Markdown.tsx";
 import { ObjectCard } from "../components/Records.tsx";
 import type { Suggestion } from "../components/SmartTextarea.tsx";
@@ -339,6 +340,7 @@ export function ThreadPage({ threadId }: { threadId: number }) {
             />
           );
         })}
+        <ForumDrafts threadId={threadId} excerptSources={derived.excerptSources} />
         <Composer threadId={threadId} nearby={derived.nearby} input={input} />
       </div>
       <Margin detail={detail} turns={threadTurns} resultsByProposal={derived.resultsByProposal} onFocus={focus} />

@@ -133,6 +133,24 @@ function toolServer(
     name: "autoforum",
     alwaysLoad: true,
     tools: [
+      tool("draft_thread", description("draft_thread"), {
+        title: z.string().min(1).max(240),
+        body: z.string().min(1).max(100_000),
+        tags: z.array(z.string().min(1).max(40)).max(20).optional(),
+        subforum: z.string().min(1).max(100).optional(),
+      }, run("draft_thread")),
+      tool("draft_reply", description("draft_reply"), {
+        target: z.string().regex(/^(thread|post):[1-9][0-9]*$/),
+        body: z.string().min(1).max(100_000),
+      }, run("draft_reply")),
+      tool("read_draft", description("read_draft"), { draftId: z.number().int().positive() }, run("read_draft")),
+      tool("edit_draft", description("edit_draft"), {
+        draftId: z.number().int().positive(),
+        body: z.string().min(1).max(100_000).optional(),
+        title: z.string().min(1).max(240).optional(),
+        tags: z.array(z.string().min(1).max(40)).max(20).optional(),
+        subforum: z.string().min(1).max(100).optional(),
+      }, run("edit_draft")),
       tool("read_address", description("read_address"), { address: z.string().max(100) }, run("read_address")),
       tool("search_forum", description("search_forum"), { query: z.string().min(1).max(500) }, run("search_forum")),
       tool("web_search", description("web_search"), {

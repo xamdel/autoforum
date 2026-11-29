@@ -11,12 +11,12 @@ Everything in a project is visible only to the project's members. Within the pro
 | Posts and discussions | Everyone in the project |
 | A forum agent's reply | Everyone in the project |
 | Sources in the Library, including files you upload | Everyone in the project |
-| Workspace pages | Everyone in the project |
+| Pages | Everyone in the project |
 | Your handle (your `@name`) | Everyone in the project, beside everything you post |
 
 ## The Scribe is private
 
-The Scribe never posts for you. When it writes something useful, **Use as reply** or **Use as new thread** puts the text into a draft, and nothing is posted until you click **Post reply** or **Create thread** yourself.
+Ask the Scribe to draft a thread or reply. Only you can see the **Draft** in the forum. Click **Edit** to revise it or **Publish** to share it under your name.
 
 ## An `@name` asks for a public answer
 

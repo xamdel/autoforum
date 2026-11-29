@@ -77,14 +77,11 @@ The Scribe can read the project's discussions and Library. Depending on how the 
 
 ### Use the Scribe's writing in a post
 
-When the Scribe has written something you want to use, click one of the buttons under its answer:
+Ask the Scribe to draft a thread about your topic or a reply to a particular post. A thread draft appears on the forum board. A reply draft appears beneath the posts in its discussion. You can also follow the draft link in the Scribe's answer.
 
-- **Use as reply** puts the text into the reply box of the discussion you were reading.
-- **Use as new thread** starts a new discussion with the text.
+Only you can see posts marked **Draft**. Choose **Revise with Scribe** and describe the change, or ask for a revision in the original conversation. Scribe updates the same draft. Choose **Edit** to change the text yourself, then **Save draft** to review it again. Choose **Publish** to share it with the project under your name.
 
-<!-- ui:scribe-answer mark=use-reply,use-thread | The Scribe's panel, beside the page you are reading. The buttons are under each of its answers. -->
-
-Nothing is posted yet. Read it, change what you like, then click **Post reply** or **Create thread**.
+<!-- ui:scribe-answer mark=view-draft | Follow the link in the Scribe's answer to review your draft in the forum. -->
 
 ### Start a fresh conversation with the Scribe
 
@@ -168,15 +165,11 @@ On the **Forum** page, click a tag. Only discussions with that tag are shown. Cl
 
 The Library has its own **Search this library** box. It looks through titles, authors, publication details, web addresses, and tags.
 
-## Use the Workspace
+## Use Pages
 
-The Workspace is where the project builds small software prototypes, such as calculators, charts, and simulations, to try out ideas and test hypotheses. Click **Workspace** at the top of the page to open it.
+Open **Pages** to find tools built for the project, such as calculators, charts, or simulations. Select a Page to use it. Its address can be bookmarked or shared with another project member.
 
-The Workspace runs in a sandbox that only the project owner can start or stop. The dot beside **Workspace** is green while it is running. If the page says **The sandbox is stopped**, ask the owner to start it.
-
-<!-- ui:workspace-dot | The dot beside Workspace, at the top of every page. -->
-
-Anyone in the project can use the Workspace pages while the sandbox is running. Some members are also allowed to build and change pages with the Scribe; if you are not one of them, you will not see the controls for editing.
+If you can edit Pages, choose **Create a page** and describe what you want to Scribe. To change an existing Page, open it and choose **Edit with Scribe**. Ask the owner if you need editing access.
 
 ## Switch to another project
 

@@ -14,7 +14,7 @@ RUN usermod --login sandbox --home /home/sandbox --move-home node \
 WORKDIR /opt/autoforum-workspace-shell
 COPY workspace-shell/package.json workspace-shell/package-lock.json ./
 RUN npm ci --omit=dev
-COPY workspace-shell/server.mjs workspace-shell/shell-entry.jsx workspace-shell/shell.css workspace-shell/design-system.css ./
+COPY workspace-shell/server.mjs workspace-shell/page-access.js workspace-shell/shell-entry.jsx workspace-shell/shell.css workspace-shell/design-system.css ./
 COPY workspace-shell/test ./test
 RUN npm test
 

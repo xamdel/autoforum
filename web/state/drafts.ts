@@ -98,13 +98,6 @@ export function setReplyTarget(projectId: number, threadId: number, address: str
   write(key, { ...draft, replyTo: address }, replyIsEmpty(draft) && !address);
 }
 
-/** Starts (or extends) the project's new-thread draft. */
-export function appendToThreadDraft(projectId: number, text: string): void {
-  const key = threadKey(projectId);
-  const draft = read(key, emptyThread);
-  write(key, { ...draft, body: draft.body.trim() ? `${draft.body.trimEnd()}\n\n${text}` : text }, false);
-}
-
 /** Attaches an excerpt to a thread's reply draft (from the Library's reader). */
 export function attachExcerpt(projectId: number, threadId: number, excerpt: Omit<DraftExcerpt, "key">): void {
   const key = replyKey(projectId, threadId);
@@ -118,7 +111,7 @@ export function nextKey(prefix: string, draft: ReplyDraft): string {
   for (let index = 1; ; index += 1) if (!used.has(`${prefix}${index}`)) return `${prefix}${index}`;
 }
 
-// The thread you were last reading, so "use as a reply" in the chat and "excerpt this" in the Library know where to put text.
+// The Library uses the last thread read as the destination for an excerpt.
 let lastThread: { projectId: number; threadId: number; title: string } | null = forSession.read("autoforum.lastThread", null);
 export const recentThread = (projectId: number) => (lastThread?.projectId === projectId ? lastThread : null);
 export function rememberThread(projectId: number, threadId: number, title: string): void {

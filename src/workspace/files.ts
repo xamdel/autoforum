@@ -4,7 +4,7 @@ import { Hono, type Context } from "hono";
 
 import { readBrowserUser } from "../auth/browser.ts";
 import type { AppDatabase } from "../db.ts";
-import { listWorkspaceDirectory, readWorkspaceFile, workspaceUsage, type WorkspaceEntry } from "../sandbox/filesystem.ts";
+import { listWorkspaceDirectory, readWorkspaceFile, readWorkspaceShellStatus, workspaceUsage, type WorkspaceEntry } from "../sandbox/filesystem.ts";
 import type { ProjectSandboxIdentity } from "../sandbox/lifecycle.ts";
 
 /** Folders the file browser leaves out: version control and installed dependencies are not the project's own source. */
@@ -15,9 +15,11 @@ export type WorkspaceDirectoryReader = (project: ProjectSandboxIdentity, directo
 async function authorizedProject(
   context: Context,
   database: AppDatabase,
+  ownerOnly = false,
 ): Promise<ProjectSandboxIdentity | "unauthenticated" | "project_not_found"> {
   const actor = await readBrowserUser(context, database);
   if (!actor) return "unauthenticated";
+  if (ownerOnly && !actor.isOwner) return "project_not_found";
   const projectId = Number(context.req.param("projectId"));
   if (!Number.isSafeInteger(projectId) || projectId < 1) return "project_not_found";
   const result = await database.pool.query<ProjectSandboxIdentity>(
@@ -45,6 +47,17 @@ function workspaceFailure(context: Context, error: unknown) {
 
 export function createWorkspaceRoutes(database: AppDatabase, readDirectory: WorkspaceDirectoryReader = listWorkspaceDirectory) {
   const routes = new Hono();
+
+  routes.get("/projects/:projectId/workspace/build-status", async (context) => {
+    const project = await authorizedProject(context, database, true);
+    if (typeof project === "string") return authorizationResponse(context, project);
+    try {
+      const { building, buildNumber, error } = await readWorkspaceShellStatus(project);
+      return context.json({ building, buildNumber, error });
+    } catch (error) {
+      return workspaceFailure(context, error);
+    }
+  });
 
   // One folder per request (the root when no path is given). The browser asks for a folder when it is opened, so
   // how much a workspace holds in total never decides whether its files can be browsed.

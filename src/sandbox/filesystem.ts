@@ -22,8 +22,8 @@ const fileSchema = z.object({
   sha256: sha256Schema,
   content: base64Schema,
 }).strict();
-const workspacePageSchema = z.object({
-  slug: z.string().min(1).max(64),
+export const workspacePageSchema = z.object({
+  slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/),
   title: z.string().min(1).max(100),
   description: z.string().max(240),
   icon: z.string().max(8),

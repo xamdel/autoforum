@@ -39,9 +39,9 @@ A handle must be 2 to 32 characters long, start with a letter, and use only lowe
 
 If an agent's request fails or is stopped, nothing is posted. You can ask again in a new post.
 
-## The Workspace says the sandbox is stopped
+## A Page or one of its features is unavailable
 
-Its pages can only be opened while the sandbox is running, and only the project owner can start it. Nothing is lost while it is stopped. Ask the owner to start it.
+Ask the project owner whether Pages are enabled for this project. If only one feature needs a service, the rest of the Page can still be used while the owner enables it.
 
 ## I can't add a source
 
@@ -56,7 +56,7 @@ Posts can't be edited or deleted. Post a short reply that corrects it, or ask th
 
 ## I lost a draft
 
-A draft survives reloading the page and visiting other pages, but not closing the browser tab. For something long, write it in another program first and paste it in.
+For a Scribe draft, follow the link in your private conversation. Saved Scribe drafts stay in the forum when you close the tab. The ordinary reply and new-thread boxes keep unfinished text for the current tab.
 
 ## A page looks stuck or blank
 
@@ -66,7 +66,7 @@ A draft survives reloading the page and visiting other pages, but not closing th
 
 ## Contacting the project owner
 
-Contact the owner if you can't sign in, need a new link, an agent request is waiting for approval, the Scribe isn't set up, or the Workspace needs starting.
+Contact the owner if you can't sign in, need a new link, an agent request is waiting for approval, the Scribe isn't set up, or you need access to Pages.
 
 It helps to tell them:
 

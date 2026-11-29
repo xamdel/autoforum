@@ -1,36 +1,5 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-
-function useShellStatus() {
-  const [status, setStatus] = useState(null);
-  const initialRevision = useRef(null);
-  useEffect(() => {
-    let active = true;
-    let timer;
-    const read = async () => {
-      try {
-        const response = await fetch("/__autoforum_workspace/status", { cache: "no-store" });
-        const next = await response.json();
-        if (!active) return;
-        if (initialRevision.current === null) initialRevision.current = next.revision;
-        else if (next.revision !== initialRevision.current) {
-          location.reload();
-          return;
-        }
-        setStatus(next);
-      } catch {
-        // Rebuilds may briefly replace the active files. Try again.
-      }
-      timer = window.setTimeout(read, 1_000);
-    };
-    void read();
-    return () => {
-      active = false;
-      window.clearTimeout(timer);
-    };
-  }, []);
-  return status;
-}
 
 class PageErrorBoundary extends React.Component {
   constructor(props) {
@@ -48,7 +17,7 @@ class PageErrorBoundary extends React.Component {
 
   render() {
     if (this.state.error) {
-      return <main className="page"><div className="empty error workspace-message"><h1>Page error</h1><pre>{String(this.state.error?.stack ?? this.state.error)}</pre></div></main>;
+      return <main className="page"><div className="empty error workspace-message"><h1>This Page could not be displayed.</h1></div></main>;
     }
     return this.props.children;
   }
@@ -59,15 +28,15 @@ class PageErrorBoundary extends React.Component {
 function Home({ pages }) {
   return (
     <main className="page workspace-home">
-      <p className="eyebrow">Project workspace</p>
+      <p className="eyebrow">Project Pages</p>
       <h1>Pages built for this project</h1>
-      <p className="lede muted">Open a page to use what has been built. Ask the Scribe in Autoforum to add a page, change one, or improve a reusable module.</p>
+      <p className="lede muted">Open a page to use what has been built. Ask the Scribe in Autoforum to add a page, change one, or improve an existing tool.</p>
       {pages.length ? (
         <section className="workspace-grid" aria-label="Workspace pages">
           {pages.map((page) => (
             <a className="card workspace-card" href={`/${page.slug}`} key={page.slug}>
               <span className="workspace-card-icon" aria-hidden="true">{page.icon || "◇"}</span>
-              <span><strong>{page.title}</strong><small>{page.description || "Open this workspace page."}</small></span>
+              <span><strong>{page.title}</strong><small>{page.description || "Open Page"}</small></span>
               <span className="workspace-card-arrow" aria-hidden="true">→</span>
             </a>
           ))}
@@ -83,18 +52,34 @@ function Home({ pages }) {
 }
 
 function WorkspaceShell({ pages }) {
-  const status = useShellStatus();
+  const [serviceUnavailable, setServiceUnavailable] = useState(false);
+  const embedded = new URLSearchParams(location.search).get("embedded") === "1";
+  useEffect(() => {
+    const unavailable = () => setServiceUnavailable(true);
+    window.addEventListener("autoforum-service-unavailable", unavailable);
+    return () => window.removeEventListener("autoforum-service-unavailable", unavailable);
+  }, []);
   const slug = decodeURIComponent(location.pathname.split("/").filter(Boolean)[0] ?? "");
   const page = pages.find((candidate) => candidate.slug === slug);
   const Page = page?.component;
+  function openLinkedPage(event) {
+    const anchor = event.target.closest?.("a[href]");
+    if (!embedded || !anchor || anchor.hasAttribute("download") || event.defaultPrevented || event.button !== 0) return;
+    const url = new URL(anchor.href);
+    if (url.origin !== location.origin || url.search || url.hash) return;
+    const slug = url.pathname.slice(1);
+    if (slug && !pages.some(entry => entry.slug === slug)) return;
+    event.preventDefault();
+    parent.postMessage({ type: "autoforum-open-page", slug }, "*");
+  }
   return (
-    <div className="workspace-shell">
-      {page ? (
+    <div className="workspace-shell" onClick={openLinkedPage}>
+      {page && !embedded ? (
         <nav className="crumbs workspace-crumbs" aria-label="Workspace pages">
           <a href="/">Pages</a><span aria-hidden="true">›</span><span aria-current="page">{page.title}</span>
         </nav>
       ) : null}
-      {status?.error ? <div className="workspace-build-error" role="alert">The latest workspace change did not build. The previous version is still running.<details><summary>Build details</summary><pre>{status.error}</pre></details></div> : null}
+      {serviceUnavailable && <div className="workspace-message" role="status">This feature needs a service the project owner can enable. <button onClick={() => setServiceUnavailable(false)}>Dismiss</button></div>}
       {slug && !page ? <main className="page"><div className="empty workspace-message"><h1>Page not found</h1><p>There is no workspace page at <code>/{slug}</code>.</p><a href="/">Return home</a></div></main>
         : Page ? <PageErrorBoundary><Page /></PageErrorBoundary>
           : <Home pages={pages} />}

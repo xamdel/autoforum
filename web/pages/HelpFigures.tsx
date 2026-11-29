@@ -35,7 +35,7 @@ function Header(scene: Scene) {
       <nav>
         <a className={`active${ring(scene, "forum")}`}>Forum</a>
         <a className={ring(scene, "library")}>Library</a>
-        <a className={ring(scene, "workspace")}>Workspace<i className="nav-dot running" /></a>
+        <a className={ring(scene, "workspace")}>Pages</a>
         <span className="agents-nav"><a className={ring(scene, "agents")}>Agents</a></span>
       </nav>
       <div className={`search-box${ring(scene, "search")}`}>
@@ -150,11 +150,10 @@ function ScribeAnswer(scene: Scene) {
           <div className="msg mine"><div className="md"><p>Draft a short reply that asks for the hire prices.</p></div></div>
           <article className="msg scribe">
             <div className="msg-who">{icons.quill} Scribe <span className="muted">just now</span></div>
-            <div className="md"><p>Thanks, both. Before we decide, could someone confirm the hire price for each venue for an evening in December?</p></div>
+            <div className="md"><p>Your reply draft is ready to review in the discussion.</p></div>
             <div className="msg-actions">
               <button type="button" className="link" tabIndex={-1}>Copy</button>
-              <button type="button" className={`link${ring(scene, "use-reply")}`} tabIndex={-1}>Use as reply</button>
-              <button type="button" className={`link${ring(scene, "use-thread")}`} tabIndex={-1}>Use as new thread</button>
+              <button type="button" className={`link${ring(scene, "view-draft")}`} tabIndex={-1}>View reply draft</button>
             </div>
           </article>
         </div>
@@ -219,18 +218,6 @@ function AccountMenu(scene: Scene) {
   );
 }
 
-/** pages/Workspace.tsx, what a member sees while the sandbox is stopped */
-function SandboxStopped() {
-  return (
-    <div className="ws-startup help-startup">
-      <span className="ws-startup-mark">{icons.folder}</span>
-      <p className="eyebrow">Project workspace</p>
-      <h1>The sandbox is stopped</h1>
-      <p className="muted">Only the project owner can start or stop the sandbox. Workspace pages open here while it is running.</p>
-    </div>
-  );
-}
-
 const FIGURES: Record<string, { flush?: boolean; draw(scene: Scene): ReactNode }> = {
   "header": { flush: true, draw: Header },
   "post": { draw: (scene) => Post(scene) },
@@ -244,7 +231,6 @@ const FIGURES: Record<string, { flush?: boolean; draw(scene: Scene): ReactNode }
   "library": { draw: Library },
   "excerpt": { draw: Excerpt },
   "account-menu": { flush: true, draw: AccountMenu },
-  "sandbox-stopped": { draw: SandboxStopped },
   "agents-working": {
     flush: true,
     draw: () => (
@@ -257,15 +243,7 @@ const FIGURES: Record<string, { flush?: boolean; draw(scene: Scene): ReactNode }
       </Strip>
     ),
   },
-  "workspace-dot": {
-    flush: true,
-    draw: () => (
-      <div className="help-pair">
-        <div><Strip><a>Workspace<i className="nav-dot running" /></a></Strip><span>Running</span></div>
-        <div><Strip><a>Workspace<i className="nav-dot stopped" /></a></Strip><span>Stopped</span></div>
-      </div>
-    ),
-  },
+
 };
 
 export function HelpFigure({ name, marks, children }: { name: string; marks: string[]; children: ReactNode }) {

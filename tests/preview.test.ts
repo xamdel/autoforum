@@ -177,3 +177,69 @@ test("preview launch and proxy keep forum authority out of the sandbox", async (
     else process.env.PREVIEW_BASE_ORIGIN = previousPreviewOrigin;
   }
 });
+
+test("a member renews an expired Page on the same origin and loses access when removed", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const forum = "http://app.autoforum.localhost:5173";
+  const viewer = "a".repeat(32);
+  let member = true;
+  let enabled = true;
+  let submissions = 0;
+  const upstream = http.createServer((_request, response) => {
+    submissions++;
+    response.end("saved");
+  });
+  await new Promise<void>(resolve => upstream.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise<void>(resolve => upstream.close(() => resolve())));
+  const address = upstream.address();
+  assert(address && typeof address !== "string");
+  const database = { pool: { query: async (sql: string) => {
+    if (sql.includes("from browser_session")) return { rows: [{ id: 4, handle: "member", kind: "human", is_owner: false }] };
+    if (sql.includes("from project p join project_member")) return { rows: member ? [{ projectId: 7, publicId: "fixture", enabled }] : [] };
+    return { rows: [] };
+  } } } as unknown as AppDatabase;
+  const feature = createPreviewFeature(database, async () => ({ host: "127.0.0.1", port: address.port, relayToken: "fixture" }));
+  const app = new Hono();
+  app.use("*", feature.middleware);
+  app.route("/api", feature.routes);
+  const launch = (login = "forum-login", origin = forum) => app.request(forum + "/api/projects/7/pages/launch", {
+    method: "POST", headers: { origin, cookie: "autoforum_session=" + login, "content-type": "application/json" },
+    body: JSON.stringify({ viewer }),
+  });
+  type Grant = { origin: string; code: string };
+  const exchange = (grant: Grant, origin = forum) => app.request(grant.origin + "/.autoforum/session", {
+    method: "POST", headers: { origin }, body: grant.code,
+  });
+  const first = await (await launch()).json() as Grant;
+  const other = await (await launch("another-login")).json() as Grant;
+  assert.notEqual(other.origin, first.origin);
+  assert.equal((await launch("forum-login", first.origin)).status, 403);
+  assert.equal((await exchange(first, first.origin)).status, 403);
+  const initial = await exchange(first);
+  assert.equal(initial.status, 200);
+  assert.equal(initial.headers.get("access-control-allow-origin"), forum);
+  const cookie = initial.headers.get("set-cookie")!.split(";")[0]!;
+  assert.equal((await exchange(first)).status, 401);
+  const submit = (value: string) => app.request(first.origin + "/api/pages/form/save", {
+    method: "POST", headers: { origin: first.origin, cookie: value }, body: "unfinished draft",
+  });
+  t.mock.timers.tick(16 * 60_000);
+  assert.equal((await submit(cookie)).status, 401);
+  assert.equal(submissions, 0);
+  const next = await (await launch()).json() as Grant;
+  assert.equal(next.origin, first.origin);
+  const renewed = await exchange(next);
+  const freshCookie = renewed.headers.get("set-cookie")!.split(";")[0]!;
+  assert.notEqual(freshCookie, cookie);
+  assert.equal((await submit(freshCookie)).status, 200);
+  enabled = false;
+  assert.equal((await launch()).status, 403);
+  assert.equal((await submit(freshCookie)).status, 401);
+  enabled = true;
+  const last = await exchange(await (await launch()).json() as Grant);
+  member = false;
+  const removed = await submit(last.headers.get("set-cookie")!.split(";")[0]!);
+  assert.equal(removed.headers.get("x-autoforum-page-access"), "denied");
+  assert.equal((await launch()).status, 404);
+  assert.equal(submissions, 1);
+});

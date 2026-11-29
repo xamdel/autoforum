@@ -61,7 +61,7 @@ test("the Scribe has sandbox tools without treating the sandbox as host access",
   assert.match(prompt, /one identifiable work or document/);
   assert.match(prompt, /never save a search page, results listing, or multi-record API response/);
   assert.match(prompt, /direct source citation may point readers to a work generally/);
-  assert.match(prompt, /sandbox_not_running/);
+  assert.match(prompt, /platform prepares the runtime on demand/);
   assert.match(prompt, /no host access/);
   assert.match(prompt, /Git commit/);
   assert.match(prompt, /image-owned shell automatically discovers and rebuilds pages/);

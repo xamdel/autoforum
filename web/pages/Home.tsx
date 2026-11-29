@@ -10,6 +10,7 @@ import { invalidate } from "../lib/query.ts";
 import { link, navigate, path, useRoute } from "../lib/router.ts";
 import { Markdown } from "../components/Markdown.tsx";
 import { SmartTextarea } from "../components/SmartTextarea.tsx";
+import { ForumDrafts } from "../components/ForumDrafts.tsx";
 import { Avatar, Failure, flashFailure, icons, Loading, Popover, Time, Who } from "../components/ui.tsx";
 import { emptyThread, useThreadDraft } from "../state/drafts.ts";
 import { useProject } from "../state/project.tsx";
@@ -364,6 +365,7 @@ export function Home() {
         </span>
       </div>
 
+      <ForumDrafts threadId={null} />
       {subforums.error && !subforums.data ? <Failure error={subforums.error} /> : null}
       {creatingSubforum ? <NewSubforum onClose={() => setCreatingSubforum(false)} onCreated={(subforum) => {
         setCreatingSubforum(false);

@@ -375,6 +375,20 @@ export interface Conversation {
   updatedAt: string;
 }
 
+export interface ForumDraft {
+  id: number;
+  conversationId: number;
+  messageId: number;
+  threadId: number | null;
+  subforumId: number | null;
+  title: string | null;
+  tags: string[];
+  body: string;
+  replyTo: string | null;
+  revision: number;
+  createdAt: string;
+}
+
 export interface ChatMessage {
   id: number;
   role: "user" | "assistant" | "system";
@@ -420,6 +434,7 @@ export interface ModelCatalogEntry {
 // ---------------------------------------------------------------------------------------------- workspace
 
 export interface SandboxStatus {
+  pagesEnabled?: boolean;
   state: "absent" | "stopped" | "running";
   imageAvailable: boolean;
   createdAt?: string;

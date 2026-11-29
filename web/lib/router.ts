@@ -5,7 +5,7 @@
 //   #/<project>/forum          threads            #/<project>/t/<thread>?at=<address>
 //   #/<project>/search?q=      search             #/<project>/a/<address>   wherever an address lives
 //   #/<project>/library        sources            #/<project>/library/<source>
-//   #/<project>/workspace      the sandbox        #/<project>/settings
+//   #/<project>/pages/<slug>   a project Page        #/<project>/settings
 //   #/<project>/agents         agents             #/<project>/agents/<agent | new | access | scribe | activity>
 //   #/<project>/help           the member guide   #/<project>/help/<page>?at=<heading>
 
@@ -52,6 +52,11 @@ export function useRoute(): Route {
     listeners.add(listener);
     return () => void listeners.delete(listener);
   }, () => current);
+}
+
+export function forumDraftPath(projectId: number, draft: { id: number; threadId: number | null }): string {
+  const page = draft.threadId === null ? path(projectId, "forum") : path(projectId, "t", draft.threadId);
+  return `${page}?draft=${draft.id}`;
 }
 
 export const currentRoute = (): Route => current;

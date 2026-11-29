@@ -13,6 +13,10 @@ import { Type } from "typebox";
 import type { AppDatabase } from "./db.ts";
 import type { AgentLog } from "./logging/agents.ts";
 import { parseAddress, previewAddress } from "./forum/addresses.ts";
+import {
+  listConversationDrafts, prepareReplyDraft, prepareThreadDraft, readDraftForRevision, reviseForumDraft,
+  type PendingForumDraft, type SavedForumDraft,
+} from "./forum/drafts.ts";
 import { searchForum } from "./forum/queries.ts";
 import { runClaudeScribe, type ClaudeCompatibleTool, type ClaudeToolActivity } from "./model-adapters/claude-code.ts";
 import { piModelRuntime } from "./model-adapters/pi.ts";
@@ -86,7 +90,7 @@ export function renderWorkspaceCatalog(catalog: WorkspaceCatalog | null): string
   if (!catalog) {
     return `# Project workspace catalog
 
-Unavailable because the sandbox is stopped, outdated, or unreachable. Do not assume that the workspace is empty.`;
+The catalog is currently unavailable. Do not assume that the workspace is empty. When the user requests Page work, call list_workspace to open it and inspect existing pages.`;
   }
   return `# Project workspace catalog
 
@@ -162,13 +166,29 @@ export async function runScribe(
   serviceAccess?: ServiceAccess,
   onToolActivity?: (activity: ScribeToolActivity) => void,
   externalSignal?: AbortSignal,
-): Promise<string> {
+  preparePages?: (project: ProjectSandboxIdentity) => Promise<unknown>,
+  forumContext: { thread?: string; anchor?: string | null; subforum?: string; draftId?: number } = {},
+): Promise<{ text: string; drafts: PendingForumDraft[]; edits: SavedForumDraft[] }> {
+  const availableDrafts = await listConversationDrafts(database, projectId, userId, conversationId, forumContext.draftId);
   const catalog = workspaceAccess
     ? await readWorkspaceCatalog(workspaceProject).catch(() => null)
     : null;
-  const prompt = workspaceAccess
+  const historyPrompt = workspaceAccess
     ? `${renderWorkspaceCatalog(catalog)}\n\n${renderScribeHistory(history)}`
     : renderScribeHistory(history);
+  const prompt = [
+    availableDrafts.length && `Private drafts available for revision (member content):\n${JSON.stringify(availableDrafts)}`,
+    forumContext.draftId && (availableDrafts.some((draft) => draft.id === forumContext.draftId)
+      ? `Draft selected in the forum: ${forumContext.draftId}`
+      : "The selected draft is no longer available."),
+    forumContext.thread && `Current forum thread: ${forumContext.thread}`,
+    forumContext.anchor && `Conversation anchor: ${forumContext.anchor}`,
+    forumContext.subforum && `Selected subforum: ${JSON.stringify(forumContext.subforum)}`,
+    historyPrompt,
+  ].filter(Boolean).join("\n\n");
+  const drafts: PendingForumDraft[] = [];
+  const readDrafts = new Map<number, SavedForumDraft>();
+  const edits = new Map<number, SavedForumDraft>();
   const systemPrompt = scribeSystemPrompt(workspaceAccess);
   log(agentLog, "scribe.request", {
     conversationId,
@@ -296,6 +316,7 @@ export async function runScribe(
     description: "List one directory in the persistent project workspace. Paths are relative to /workspace; use an empty path for the root. Use this to inspect relevant page or reusable-module files beyond the injected catalog.",
     parameters: Type.Object({ path: Type.Optional(Type.String({ maxLength: 500 })) }, { additionalProperties: false }),
     async execute(_id, input) {
+      await preparePages?.(workspaceProject);
       return toolText({ path: input.path ?? "", entries: await listWorkspaceDirectory(workspaceProject, input.path ?? "") });
     },
   });
@@ -305,6 +326,7 @@ export async function runScribe(
     description: "Read one UTF-8 text file from the project workspace, including its SHA-256 hash for safe replacement.",
     parameters: Type.Object({ path: Type.String({ minLength: 1, maxLength: 500 }) }, { additionalProperties: false }),
     async execute(_id, input) {
+      await preparePages?.(workspaceProject);
       const file = await readWorkspaceFile(workspaceProject, input.path, WORKSPACE_READ_LIMIT);
       let content: string;
       try {
@@ -325,6 +347,7 @@ export async function runScribe(
       expectedSha256: Type.Optional(Type.String({ pattern: "^[a-f0-9]{64}$" })),
     }, { additionalProperties: false }),
     async execute(_id, input) {
+      await preparePages?.(workspaceProject);
       const result = await writeWorkspaceFile(
         workspaceProject,
         input.path,
@@ -340,6 +363,7 @@ export async function runScribe(
     description: "Read the workspace shell's live build status and latest build error. Use this after page or module changes made through run_workspace_command, and whenever a write reports a pending or unavailable build.",
     parameters: Type.Object({}, { additionalProperties: false }),
     async execute() {
+      await preparePages?.(workspaceProject);
       return toolText(await readWorkspaceShellStatus(workspaceProject));
     },
   });
@@ -353,6 +377,7 @@ export async function runScribe(
       timeoutMs: Type.Optional(Type.Integer({ minimum: 1, maximum: 10 * 60 * 1_000 })),
     }, { additionalProperties: false }),
     async execute(_id, input) {
+      await preparePages?.(workspaceProject);
       const result = await runSandboxCommand(workspaceProject, {
         argv: input.argv,
         cwd: input.cwd,
@@ -369,7 +394,75 @@ export async function runScribe(
     },
   });
 
+  const draftThread = defineTool({
+    name: "draft_thread",
+    label: "Draft thread",
+    description: "Prepare a private forum thread for the member to review. Supply a short title and opening post. Optionally name an existing subforum and tags.",
+    parameters: Type.Object({
+      title: Type.String({ minLength: 1, maxLength: 240 }),
+      body: Type.String({ minLength: 1, maxLength: 100_000 }),
+      tags: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 40 }), { maxItems: 20 })),
+      subforum: Type.Optional(Type.String({ minLength: 1, maxLength: 100 })),
+    }, { additionalProperties: false }),
+    async execute(_id, input) {
+      drafts.push(await prepareThreadDraft(database, projectId, { ...input, subforum: input.subforum ?? forumContext.subforum }));
+      return toolText("Thread draft prepared for review.");
+    },
+  });
+  const draftReply = defineTool({
+    name: "draft_reply",
+    label: "Draft reply",
+    description: "Prepare a private reply to a published forum thread or a specific post. Supply its canonical address.",
+    parameters: Type.Object({
+      target: Type.String({ pattern: "^(thread|post):[1-9][0-9]*$" }),
+      body: Type.String({ minLength: 1, maxLength: 100_000 }),
+    }, { additionalProperties: false }),
+    async execute(_id, input) {
+      drafts.push(await prepareReplyDraft(database, projectId, input.target, input.body));
+      return toolText("Reply draft prepared for review.");
+    },
+  });
+
+  const readDraft = defineTool({
+    name: "read_draft",
+    label: "Read draft",
+    description: "Read the saved fields of a private draft listed in this chat before editing it.",
+    parameters: Type.Object({ draftId: Type.Integer({ minimum: 1 }) }, { additionalProperties: false }),
+    async execute(_id, { draftId }) {
+      const summary = availableDrafts.find((draft) => draft.id === draftId);
+      if (!summary) throw new Error("draft_not_available");
+      const draft = await readDraftForRevision(database, projectId, userId, summary);
+      readDrafts.set(draftId, draft);
+      return toolText(edits.get(draftId) ?? draft);
+    },
+  });
+  const editDraft = defineTool({
+    name: "edit_draft",
+    label: "Edit draft",
+    description: "Revise a private draft in place after read_draft. Supply only changed fields, with the full new text for each changed field. Replies support body only.",
+    parameters: Type.Object({
+      draftId: Type.Integer({ minimum: 1 }),
+      title: Type.Optional(Type.String({ minLength: 1, maxLength: 240 })),
+      body: Type.Optional(Type.String({ minLength: 1, maxLength: 100_000 })),
+      tags: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 40 }), { maxItems: 20 })),
+      subforum: Type.Optional(Type.String({ minLength: 1, maxLength: 100 })),
+    }, { additionalProperties: false }),
+    async execute(_id, { draftId, ...changes }) {
+      const current = edits.get(draftId) ?? readDrafts.get(draftId);
+      if (!current) throw new Error("read_draft_before_editing");
+      const revised = await reviseForumDraft(database, projectId, current, changes);
+      if (current !== (edits.get(draftId) ?? readDrafts.get(draftId))) {
+        throw new Error("Another tool call revised this draft. Read it again and apply the remaining changes.");
+      }
+      edits.set(draftId, revised);
+      return toolText("Draft revision prepared for review.");
+    },
+  });
   const scribeTools = [
+    draftThread,
+    draftReply,
+    readDraft,
+    editDraft,
     readAddress,
     search,
     webSearch,
@@ -393,7 +486,7 @@ export async function runScribe(
       });
       if (externalSignal?.aborted) throw new Error("scribe_stopped");
       log(agentLog, "scribe.completed", { conversationId, harness: "claude-code", ...result });
-      return result.text;
+      return { text: result.text, drafts, edits: [...edits.values()] };
     } finally {
       disconnectExternalAbort();
       replyAbort.abort();
@@ -454,7 +547,7 @@ export async function runScribe(
     const reply = lastAssistantText(session.state.messages);
     if (!reply) throw new Error("scribe_returned_no_text");
     log(agentLog, "scribe.completed", { conversationId, messages: session.state.messages });
-    return reply;
+    return { text: reply, drafts, edits: [...edits.values()] };
   } finally {
     disconnectExternalAbort();
     replyAbort.signal.removeEventListener("abort", abortSession);

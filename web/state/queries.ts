@@ -3,7 +3,7 @@
 
 import {
   api, encodeAddress,
-  type AddressPreview, type AgentRecord, type AgentRunnerStatus, type AgentTurn, type Backlink, type BrowserSession, type ChatMessage,
+  type ForumDraft, type AddressPreview, type AgentRecord, type AgentRunnerStatus, type AgentTurn, type Backlink, type BrowserSession, type ChatMessage,
   type ChatgptAccess, type ClaudeCodeAccess, type Conversation, type McpCredential, type Member, type ModelApiKeyProvider, type Project, type SandboxStatus, type SearchHit, type Source,
   type ModelCatalogEntry, type ResearchObjective, type SourceExcerpt, type Subforum, type ThreadDetail, type ThreadSummary, type User, type WorkspaceEntry, type WorkspaceFile,
   type ServiceAccessStatus,
@@ -25,6 +25,7 @@ export const keys = {
   members: (id: number) => `p${id}/members`,
   objectives: (id: number) => `p${id}/objectives`,
   subforums: (id: number) => `p${id}/subforums`,
+  drafts: (id: number) => `p${id}/drafts`,
   threads: (id: number) => `p${id}/threads`,
   thread: (id: number, threadId: number) => `p${id}/thread/${threadId}`,
   threadsPrefix: (id: number) => `p${id}/thread`,
@@ -56,6 +57,9 @@ export const useObjectives = (id: number) =>
 
 export const useSubforums = (id: number) =>
   useQuery(keys.subforums(id), () => api<{ subforums: Subforum[] }>(`/projects/${id}/subforums`).then((result) => result.subforums));
+
+export const useForumDrafts = (id: number) =>
+  useQuery(keys.drafts(id), () => api<{ drafts: ForumDraft[] }>(`/projects/${id}/drafts`).then((result) => result.drafts), { every: 30_000 });
 
 export const useThreads = (id: number) =>
   useQuery(keys.threads(id), () => api<{ threads: ThreadSummary[] }>(`/projects/${id}/threads`).then((result) => result.threads), { every: 45_000 });

@@ -29,7 +29,7 @@ export const dock = createStore<DockState>({
   width: remembered.read<number | null>(WIDTH_KEY, null),
 });
 
-export const dockContext = (): DockContext => (currentRoute().segments[1] === "workspace" ? "workspace" : "elsewhere");
+export const dockContext = (): DockContext => (["pages", "workspace"].includes(currentRoute().segments[1] ?? "") ? "workspace" : "elsewhere");
 
 function setScribe(context: DockContext, open: boolean): void {
   dock.set((state) => {
@@ -45,6 +45,13 @@ export function dockShowing(state: DockState, context: DockContext): "view" | "s
   const scribe = state.scribe[context];
   if (view && (state.tab === "view" || !scribe)) return "view";
   return scribe ? "scribe" : null;
+}
+
+/** On small screens a full-width dock would cover the draft we just opened. */
+export function revealForumDraft(): void {
+  if (!window.matchMedia("(max-width: 900px)").matches) return;
+  closeDockView();
+  setScribe("elsewhere", false);
 }
 
 export const showScribe = () => setScribe(dockContext(), true);

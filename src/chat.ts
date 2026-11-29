@@ -5,6 +5,7 @@ import { hasExactBrowserOrigin, readBrowserUser } from "./auth/browser.ts";
 import type { AppDatabase } from "./db.ts";
 import type { AgentLog } from "./logging/agents.ts";
 import { addressExists, formatAddress, parseAddress } from "./forum/addresses.ts";
+import { saveForumDrafts, updateForumDraft } from "./forum/drafts.ts";
 import { isProjectMember } from "./projects.ts";
 import type { ServiceAccess } from "./service-access/services.ts";
 import type { ProjectSandboxIdentity } from "./sandbox/lifecycle.ts";
@@ -21,6 +22,9 @@ const createConversationInput = z.object({
 }).strict();
 
 const replyInput = z.object({
+  draftId: z.number().int().positive().optional(),
+  thread: z.string().regex(/^thread:[1-9][0-9]*$/).max(100).optional(),
+  subforum: z.string().trim().min(1).max(100).optional(),
   body: z.string().trim().min(1).max(100_000),
   provider: z.string().trim().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/),
   model: z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$/),
@@ -83,6 +87,14 @@ export function describeScribeToolActivity(activity: ScribeToolActivity): string
       const address = clipped(input.address);
       return address ? `Reading [[${address}]]…` : "Reading a forum record…";
     }
+    case "draft_thread":
+      return "Drafting a thread\u2026";
+    case "draft_reply":
+      return "Drafting a reply\u2026";
+    case "read_draft":
+      return "Reading your draft\u2026";
+    case "edit_draft":
+      return "Revising your draft\u2026";
     case "search_forum":
       return `Searching the forum${quoted(input.query) ? ` for ${quoted(input.query)}` : ""}…`;
     case "web_search":
@@ -130,7 +142,7 @@ export async function reconcileScribeConversations(database: AppDatabase): Promi
   return result.rowCount ?? 0;
 }
 
-export function createChatRoutes(database: AppDatabase, agentLog: AgentLog, serviceAccess?: ServiceAccess) {
+export function createChatRoutes(database: AppDatabase, agentLog: AgentLog, serviceAccess?: ServiceAccess, preparePages?: (project: ProjectSandboxIdentity) => Promise<unknown>) {
   const routes = new Hono();
   const activities = new Map<number, LiveScribeActivity>();
   const activeRuns = new Map<number, ActiveScribeRun>();
@@ -284,6 +296,7 @@ export function createChatRoutes(database: AppDatabase, agentLog: AgentLog, serv
       };
     }
 
+    let anchor: string | null;
     const client = await database.pool.connect();
     try {
       await client.query("begin");
@@ -291,7 +304,7 @@ export function createChatRoutes(database: AppDatabase, agentLog: AgentLog, serv
         `update conversation set status = 'running', updated_at = now()
           where row_id = $1 and project_id = $2 and user_id = $3
             and status = 'idle'
-        returning row_id`,
+        returning row_id, anchor`,
         [conversationId, projectId, actor.id],
       );
       if (!claimed.rows[0]) {
@@ -304,6 +317,7 @@ export function createChatRoutes(database: AppDatabase, agentLog: AgentLog, serv
           ? context.json({ error: "conversation_busy" }, 409)
           : context.json({ error: "conversation_not_found" }, 404);
       }
+      anchor = claimed.rows[0].anchor;
       await client.query(
         `insert into message (project_id, conversation_id, author_user_id, role, body, refs)
          values ($1, $2, $3, 'user', $4, $5)`,
@@ -326,11 +340,16 @@ export function createChatRoutes(database: AppDatabase, agentLog: AgentLog, serv
     });
     try {
       const historyResult = await database.pool.query<ScribeHistoryMessage>(
-        `select role, body from (
+        `select recent.role, concat_ws(E'\\n\\n', recent.body, drafts.content) as body from (
            select row_id, role, body from message
             where conversation_id = $1 and project_id = $2
             order by row_id desc limit $3
-         ) recent order by row_id`,
+         ) recent
+         left join lateral (
+           select string_agg(concat_ws(E'\\n', coalesce(d.title, 'Reply to ' || coalesce(d.reply_to, 'thread:' || t.local_id)), d.body),
+                             E'\\n\\n' order by d.row_id) as content
+           from forum_draft d left join thread t on t.row_id = d.thread_id where d.message_id = recent.row_id
+         ) drafts on true order by recent.row_id`,
         [conversationId, projectId, SCRIBE_HISTORY_MESSAGE_LIMIT],
       );
       const reply = await runScribe(
@@ -349,7 +368,9 @@ export function createChatRoutes(database: AppDatabase, agentLog: AgentLog, serv
           if (activity.phase === "start") {
             activities.set(conversationId, {
               callId: activity.callId,
-              label: describeScribeToolActivity(activity),
+              label: !actor.isOwner && activity.toolName.includes("workspace")
+                ? "Working on project Pages?"
+                : describeScribeToolActivity(activity),
               updatedAt: new Date().toISOString(),
             });
           } else if (current?.callId === activity.callId) {
@@ -361,6 +382,8 @@ export function createChatRoutes(database: AppDatabase, agentLog: AgentLog, serv
           }
         },
         replyController.signal,
+        preparePages,
+        { thread: input.data.thread, anchor, subforum: input.data.subforum, draftId: input.data.draftId },
       );
       if (replyController.signal.aborted) throw new Error("scribe_stopped");
       const completion = await database.pool.connect();
@@ -378,10 +401,19 @@ export function createChatRoutes(database: AppDatabase, agentLog: AgentLog, serv
           `insert into message (project_id, conversation_id, role, body, refs)
            values ($1, $2, 'assistant', $3, $4)
            returning row_id as id, role, body, refs, created_at as "createdAt"`,
-          [projectId, conversationId, reply, messageReferences(reply)],
+          [projectId, conversationId, reply.text, messageReferences(reply.text)],
         );
+        const drafts = await saveForumDrafts(completion, inserted.rows[0].id, reply.drafts);
+        for (const edit of reply.edits.sort((a, b) => a.id - b.id)) {
+          const fields = edit.threadId === null ? edit : { body: edit.body };
+          if (!await updateForumDraft(completion, projectId, actor.id, edit.id, edit.revision, fields)) {
+            throw new Error("draft_changed");
+          }
+          drafts.push({ id: edit.id, threadId: edit.threadId });
+        }
+        if (replyController.signal.aborted) throw new Error("scribe_stopped");
         await completion.query("commit");
-        return context.json({ message: inserted.rows[0] }, 201);
+        return context.json({ message: inserted.rows[0], drafts }, 201);
       } catch (error) {
         await completion.query("rollback").catch(() => undefined);
         throw error;
@@ -397,6 +429,7 @@ export function createChatRoutes(database: AppDatabase, agentLog: AgentLog, serv
         log(agentLog, "scribe.stopped", { conversationId });
         return context.json({ stopped: true });
       }
+      if (error instanceof Error && error.message === "draft_changed") return context.json({ error: "draft_changed" }, 409);
       log(agentLog, "scribe.failed", {
         conversationId,
         error: error instanceof Error ? { name: error.name, message: error.message, stack: error.stack } : String(error),

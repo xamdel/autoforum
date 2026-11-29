@@ -30,7 +30,7 @@ import { isActiveTurn, keys, useMembers, useProjects, useTurns } from "./state/q
 
 const Library = lazy(() => import("./pages/Library.tsx"));
 const SourcePage = lazy(() => import("./pages/Source.tsx"));
-const Workspace = lazy(() => import("./pages/Workspace.tsx"));
+const Pages = lazy(() => import("./pages/Pages.tsx"));
 const Agents = lazy(() => import("./pages/Agents.tsx"));
 const Settings = lazy(() => import("./pages/Settings.tsx"));
 const Help = lazy(() => import("./pages/Help.tsx"));
@@ -138,7 +138,7 @@ function FirstProject({ user, onCreated }: { user: User; onCreated(project: Proj
       <section className="sign-in-plaque card">
         <BrandMark className="sign-in-mark" />
         <h1>Start a project</h1>
-        <p className="muted">A project has its own forum, library, and sandbox.</p>
+        <p className="muted">A project has its own forum, library, and Pages.</p>
         <form className="form" onSubmit={(event) => {
           event.preventDefault();
           if (!objectiveDraftsValid(objectives)) return;
@@ -184,11 +184,18 @@ function useTurnOutcomes(projectId: number, isOwner: boolean, openThread: number
 
 function Shell({ user, projects, project }: { user: User; projects: Project[]; project: Project }) {
   const route = useRoute();
-  const page = route.segments[1] ?? "forum";
+  const legacyWorkspace = route.segments[1] === "workspace";
+  const page = legacyWorkspace ? "pages" : route.segments[1] ?? "forum";
+  useEffect(() => {
+    if (!legacyWorkspace) return;
+    const file = route.query.get("file");
+    const target = file ? path(project.id, user.isOwner ? "settings" : "pages") + "?file=" + encodeURIComponent(file) : path(project.id, "pages", ...route.segments.slice(2));
+    navigate(target, { replace: true });
+  }, [legacyWorkspace, route, project.id, user.isOwner]);
   const members = useMembers(project.id);
   const main = useRef<HTMLElement>(null);
   const positions = useRef(new Map<string, number>());
-  const context: DockContext = page === "workspace" ? "workspace" : "elsewhere";
+  const context: DockContext = page === "pages" ? "workspace" : "elsewhere";
   const openThread = page === "t" ? Number(route.segments[2]) || null : null;
 
   const value = useMemo<ProjectContextValue>(() => {
@@ -227,7 +234,7 @@ function Shell({ user, projects, project }: { user: User; projects: Project[]; p
   useEffect(() => {
     const view = dock.get().view;
     if (!view) return;
-    if (page === "workspace" || ("threadId" in view && view.threadId !== openThread)) closeDockView();
+    if (page === "pages" || ("threadId" in view && view.threadId !== openThread)) closeDockView();
   }, [page, openThread, project.id]);
 
   useTurnOutcomes(project.id, true, openThread);
@@ -239,7 +246,7 @@ function Shell({ user, projects, project }: { user: User; projects: Project[]; p
     case "search": content = <SearchPage />; break;
     case "a": content = <AddressPage key={route.segments[2]} address={route.segments[2] ?? ""} />; break;
     case "library": content = Number(route.segments[2]) ? <SourcePage key={route.segments[2]} sourceId={Number(route.segments[2])} /> : <Library />; break;
-    case "workspace": content = <Workspace />; break;
+    case "pages": content = <Pages />; break;
     case "agents": content = <Agents />; break;
     case "settings": content = <Settings />; break;
     case "help": content = <Help />; break;
@@ -254,7 +261,7 @@ function Shell({ user, projects, project }: { user: User; projects: Project[]; p
           id="page"
           ref={main}
           // The Workspace and Agents page fill the window and scroll inside themselves.
-          className={page === "workspace" || page === "agents" ? "full" : ""}
+          className={(page === "pages" && route.segments[2]) || page === "agents" ? "full" : ""}
           onScroll={(event) => positions.current.set(place, event.currentTarget.scrollTop)}
         >
           <Suspense fallback={<Loading />}>{content}</Suspense>
@@ -272,18 +279,20 @@ function App({ user }: { user: User }) {
   const projects = useProjects();
   const list = projects.data;
   const requested = Number(route.segments[0]);
+  const linkedPages = ["pages", "workspace"].includes(route.segments[1] ?? "");
   const project = list?.find((each) => each.id === requested);
 
   // "#/" (or a project you cannot see) goes to the project you were last in.
   useEffect(() => {
-    if (!list?.length || project) return;
+    if (!list?.length || project || linkedPages) return;
     const last = remembered.read<number | null>(LAST_PROJECT, null);
     const target = list.find((each) => each.id === last) ?? list[0]!;
     navigate(path(target.id, "forum"), { replace: true });
-  }, [list, project]);
+  }, [list, project, linkedPages]);
 
   if (projects.error && !list) return <main className="sign-in"><Failure error={projects.error} /></main>;
   if (!list) return <main className="loading-screen">Opening Autoforum…</main>;
+  if (linkedPages && !project) return <main className="empty">You do not have access to this project?s Pages. <a href="#/">Return to Autoforum</a></main>;
   if (!list.length) return <FirstProject user={user} onCreated={(created) => (invalidate(keys.projects), navigate(path(created.id, "forum")))} />;
   if (!project) return <main className="loading-screen">Opening Autoforum…</main>;
   return <Shell key={project.id} user={user} projects={list} project={project} />;

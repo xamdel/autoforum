@@ -71,7 +71,7 @@ function ProposalPanel({ proposal, detail }: { proposal: DiscourseObject; detail
         <h4>Results {results.length ? <span className="count-badge inline">{results.length}</span> : null}</h4>
         {results.length
           ? results.map((result) => <ResultSection key={result.id} result={result} threadId={threadId} open={results.length === 1} />)
-          : <p className="muted small">None yet. Code in the sandbox publishes a result by writing <code>{`{"target":"${proposal.address}","outputs":{"named_output":null}}`}</code> into <code>.autoforum/results/</code>.</p>}
+          : <p className="muted small">No results have been published yet.</p>}
 
         {relations.length ? (
           <>
@@ -110,7 +110,7 @@ function ResultPanel({ result, detail }: { result: ForumResult; detail: ThreadDe
             : "this thread"}
           {" "}· imported <Time at={result.createdAt} /> from <code>.autoforum/results/{result.submissionId}.json</code>
         </p>
-        <p className="muted small">Stored exactly as the sandbox wrote it. Each output can be cited on its own.</p>
+        <p className="muted small">Published with this result. Each output can be cited on its own.</p>
         <ResultOutputs result={result} open />
         <div className="panel-actions">
           <button type="button" onClick={() => appendToReply(projectId, threadId, `[[${result.address}]] `)}>Cite in my reply</button>

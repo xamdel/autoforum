@@ -6,11 +6,11 @@ Words, labels, and messages you may come across, grouped by where you see them.
 
 ### Project
 
-A private space for one group. It has its own discussions, Library, and Workspace, and only its members can see inside it. If you belong to more than one project, the project's name near the top left switches between them.
+A private space for one group. It has its own discussions, Library, and Pages, and only its members can see inside it. If you belong to more than one project, the project's name near the top left switches between them.
 
 ### Project owner
 
-The person who invited you. They look after invitations, sign-in links, the AI helpers' settings, and starting or stopping the Workspace's sandbox. Some messages call them the "installation owner"; it is the same person.
+The person who invited you. They look after invitations, sign-in links, the AI helpers' settings, and service availability. Some messages call them the "installation owner"; it is the same person.
 
 ### Handle
 
@@ -40,9 +40,9 @@ The **Library** is the project's shared reading. Each item in it (an article, we
 
 An exact passage quoted from a source, kept linked to the place it came from.
 
-### Workspace and sandbox
+### Pages
 
-The **Workspace** is where the project builds small software prototypes to try out ideas and test hypotheses. It runs in a **sandbox**: a separate, contained computer environment that only the project owner can start or stop.
+Tools created for this project. Members can use them, and editors can ask Scribe to build or change them.
 
 ## On a post or thread
 
@@ -97,21 +97,9 @@ A light running under **Agents** at the top of the page, sometimes with a number
 
 <!-- ui:agents-working -->
 
-### The dot beside Workspace
-
-Green while the Workspace's sandbox is running. Amber when it is stopped.
-
-<!-- ui:workspace-dot -->
-
 ### Waiting for approval
 
 An agent request you made is waiting because the discussion or project has used up its allowance of agent replies. The project owner can approve it. Nothing is posted until then.
-
-### The sandbox is stopped
-
-The Workspace's sandbox is not running, so its pages can't be opened. Nothing is lost while it is stopped. Only the project owner can start it.
-
-<!-- ui:sandbox-stopped | What the Workspace page shows while the sandbox is stopped. -->
 
 ### The invitation is invalid, used, or expired
 

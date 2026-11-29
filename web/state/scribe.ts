@@ -3,13 +3,13 @@
 // started here rather than in a component: it keeps running when you change page or close the dock, and the header
 // can say that the Scribe is working or has replied.
 
-import { api, type Conversation, type ThinkingLevel } from "../lib/api.ts";
+import { api, type Conversation, type ForumDraft, type Subforum, type ThreadDetail, type ThinkingLevel } from "../lib/api.ts";
 import { describeError } from "../lib/format.ts";
 import { invalidate, peekQuery, setQueryData } from "../lib/query.ts";
-import { currentRoute } from "../lib/router.ts";
+import { currentRoute, forumDraftPath, navigate } from "../lib/router.ts";
 import { createStore, remembered } from "../lib/store.ts";
 import { notify } from "../components/ui.tsx";
-import { dock, dockContext, dockShowing, showScribe } from "./dock.ts";
+import { dock, dockContext, dockShowing, revealForumDraft, showScribe } from "./dock.ts";
 import { keys } from "./queries.ts";
 
 export interface ScribeModel {
@@ -119,6 +119,17 @@ export async function sendToScribe(
   shown: number,
   model: ScribeModel = scribeModel.get(),
 ): Promise<void> {
+  const route = currentRoute();
+  const viewingProject = Number(route.segments[0]) === projectId;
+  const selectedDraft = Number(route.query.get("draft"));
+  const draftId = viewingProject && ["forum", "t"].includes(route.segments[1] ?? "") && Number.isSafeInteger(selectedDraft) && selectedDraft > 0
+    ? selectedDraft : undefined;
+  const thread = viewingProject && route.segments[1] === "t"
+    ? peekQuery<ThreadDetail>(keys.thread(projectId, Number(route.segments[2])))?.thread
+    : undefined;
+  const subforum = viewingProject && route.segments[1] === "forum"
+    ? peekQuery<Subforum[]>(keys.subforums(projectId))?.find((item) => item.id === Number(route.query.get("subforum")))?.name
+    : thread?.subforumName;
   let conversationId: number;
   try {
     if (target === "new") {
@@ -150,14 +161,20 @@ export async function sendToScribe(
   const settle = () => setQueryData<Conversation[]>(keys.conversations(projectId), (list) =>
     list?.map((each) => (each.id === conversationId ? { ...each, status: "idle" as const } : each)));
 
-  void api<{ stopped?: boolean }>(`/projects/${projectId}/conversations/${conversationId}/replies`, {
+  void api<{ stopped?: boolean; drafts?: Pick<ForumDraft, "id" | "threadId">[] }>(`/projects/${projectId}/conversations/${conversationId}/replies`, {
     method: "POST",
-    json: { body, provider: model.provider.trim(), model: model.model.trim(), thinkingLevel: model.thinkingLevel },
+    json: { body, draftId, thread: thread?.address, subforum, provider: model.provider.trim(), model: model.model.trim(), thinkingLevel: model.thinkingLevel },
   }).then(
     (result) => {
       settle();
       chat.set((state) => ({ ...state, pending: without(state.pending, conversationId) }));
-      if (!result.stopped && !inSight(projectId, conversationId)) {
+      const draft = result.drafts?.[0];
+      const visible = inSight(projectId, conversationId);
+      if (draft && visible && currentRoute().key === route.key) {
+        revealForumDraft();
+        navigate(forumDraftPath(projectId, draft));
+      }
+      if (!result.stopped && !visible) {
         chat.set((state) => ({ ...state, unread: { ...state.unread, [conversationId]: projectId } }));
         notify("The Scribe has replied.", { onClick: () => (selectChat(projectId, conversationId), showScribe()) });
       }
@@ -173,6 +190,7 @@ export async function sendToScribe(
   ).finally(() => {
     refresh();
     // The Scribe may have written files, started an application, or produced results.
+    invalidate(keys.drafts(projectId));
     invalidate(keys.workspace(projectId));
     invalidate(keys.sandbox(projectId));
     invalidate(keys.serviceAccess(projectId));

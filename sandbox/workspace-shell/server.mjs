@@ -220,9 +220,10 @@ async function runPageHandler(req, res, url, slug, handler) {
   res.end(req.method === "HEAD" ? undefined : bytes);
 }
 
-function shellHtml() {
+function shellHtml(embedded) {
+  const bridge = embedded ? `<script src="${INTERNAL_PREFIX}page-access.js"></script>` : "";
   const stylesheet = active && existsSync(path.join(active.directory, "app.css")) ? `<link rel="stylesheet" href="${INTERNAL_PREFIX}app.css">` : "";
-  return `<!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">${stylesheet}<title>Project workspace</title></head><body><div id="root"></div><script type="module" src="${INTERNAL_PREFIX}app.js"></script></body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">${stylesheet}<title>Project Page</title>${bridge}</head><body><div id="root"></div><script type="module" src="${INTERNAL_PREFIX}app.js"></script></body></html>`;
 }
 
 async function handle(req, res) {
@@ -232,6 +233,7 @@ async function handle(req, res) {
       const pages = active?.pages.map(({ slug, title, description, icon }) => ({ slug, title, description, icon })) ?? [];
       return send(res, 200, JSON.stringify({ revision, buildNumber, building, error: buildError, pages }), "application/json; charset=utf-8", req.method);
     }
+    if (url.pathname === `${INTERNAL_PREFIX}page-access.js`) return serveFile(res, path.join(HERE, "page-access.js"), req.method);
     if (url.pathname.startsWith(INTERNAL_PREFIX)) {
       if (!active) return send(res, 503, buildError ?? "Workspace shell is still building.", undefined, req.method);
       const relative = decodeURIComponent(url.pathname.slice(INTERNAL_PREFIX.length));
@@ -257,7 +259,7 @@ async function handle(req, res) {
     }
     if (!["GET", "HEAD"].includes(req.method ?? "GET")) return send(res, 405, "Method not allowed", undefined, req.method);
     if (!active) return send(res, 503, buildError ?? "Workspace shell is still building.", undefined, req.method);
-    return send(res, 200, shellHtml(), "text/html; charset=utf-8", req.method);
+    return send(res, 200, shellHtml(url.searchParams.get("embedded") === "1"), "text/html; charset=utf-8", req.method);
   } catch (error) {
     console.error("Workspace shell request failed", error);
     const status = error?.message === "request_too_large" ? 413 : 500;

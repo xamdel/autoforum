@@ -42,14 +42,9 @@ function tourStops(projectName: string, agent: string | null): Stop[] {
       body: <p>Articles, web links, and PDFs the group has collected. You can add your own, read them right here, and quote a passage in a discussion.</p>,
     },
     {
-      target: '[data-tour="workspace"]',
-      title: "Workspace",
-      body: (
-        <>
-          <p>Where the project builds small software prototypes to try out ideas and test hypotheses, usually with the Scribe’s help.</p>
-          <p>It runs in a sandbox that only the project owner can start or stop. The dot beside the word turns green while it is running.</p>
-        </>
-      ),
+      target: '[data-tour="pages"]',
+      title: "Pages",
+      body: <p>Use tools built for this project, such as calculators or simulations. Project editors can create a Page by describing it to Scribe.</p>,
     },
     {
       target: ".agents-nav",
@@ -181,7 +176,7 @@ function Hints({ seen }: { seen: Partial<Record<Lesson, true>> }) {
         return element ? { element, data: "" } : null;
       },
       title: () => "This conversation is private",
-      body: () => <>Only you can see what you and the Scribe write here, and it never posts for you. When it drafts something useful, <b>Use as reply</b> puts the text in your reply box for you to check and post.</>,
+      body: () => <>Only you can see what you and the Scribe write here, and it never posts for you. Ask it to draft a thread or reply. You will see a private <b>Draft</b> in the forum with controls to edit or publish it.</>,
     },
     {
       lesson: "thread",

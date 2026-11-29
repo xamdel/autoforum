@@ -1,11 +1,13 @@
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import http, { type IncomingHttpHeaders, type OutgoingHttpHeaders } from "node:http";
 
-import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { getCookie, setCookie } from "hono/cookie";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 
 import { exactBrowserOrigin, hasExactBrowserOrigin, readBrowserUser } from "../auth/browser.ts";
 import { generateSecret, hashSecret } from "../auth/secrets.ts";
+import { z } from "zod";
+import { workspacePageSchema } from "../sandbox/filesystem.ts";
 import type { AppDatabase } from "../db.ts";
 import {
   getProjectPreviewTarget,
@@ -21,7 +23,15 @@ const MAX_REQUEST_BYTES = 16 * 1024 * 1024;
 const MAX_RESPONSE_BYTES = 64 * 1024 * 1024;
 const PROXY_TIMEOUT_MS = 30_000;
 
+// Only validated page metadata crosses from project code into the forum's UI.
+const catalogSchema = z.object({
+  revision: z.number().int().nonnegative(),
+  pages: z.array(workspacePageSchema),
+  error: z.string().nullable(),
+});
+
 interface Launch {
+  exchange: boolean;
   project: ProjectSandboxIdentity;
   userId: number;
   host: string;
@@ -205,9 +215,10 @@ async function proxyRequest(request: Request, target: PreviewTarget, host: strin
   });
 }
 
-async function authorizedProject(database: AppDatabase, userId: number, projectId: number): Promise<ProjectSandboxIdentity | null> {
-  const result = await database.pool.query<ProjectSandboxIdentity>(
-    `select p.row_id as "projectId", p.public_id as "publicId"
+async function authorizedProject(database: AppDatabase, userId: number, projectId: number): Promise<(ProjectSandboxIdentity & { enabled: boolean }) | null> {
+  const result = await database.pool.query<ProjectSandboxIdentity & { enabled: boolean }>(
+    `select p.row_id as "projectId", p.public_id as "publicId",
+            coalesce(p.settings->'pagesEnabled', 'true'::jsonb) = 'true'::jsonb as enabled
        from project p join project_member m on m.project_id = p.row_id
        join forum_user u on u.row_id = m.user_id
       where p.row_id = $1 and m.user_id = $2 and u.disabled_at is null`,
@@ -236,32 +247,68 @@ export function createPreviewFeature(
   }
 
   const routes = new Hono();
-  routes.post("/projects/:projectId/preview/launch", async (context) => {
+  async function openProject(context: Context) {
     if (!hasExactBrowserOrigin(context)) return context.json({ error: "invalid_origin" }, 403);
     const actor = await readBrowserUser(context, database);
     if (!actor) return context.json({ error: "unauthenticated" }, 401);
-    const projectId = positiveId(context.req.param("projectId"));
+    const projectId = positiveId(context.req.param("projectId") ?? "");
     if (!projectId) return context.json({ error: "project_not_found" }, 404);
     const project = await authorizedProject(database, actor.id, projectId);
     if (!project) return context.json({ error: "project_not_found" }, 404);
-    let target: PreviewTarget;
-    try { target = await resolveTarget(project); }
-    catch (error) {
-      const message = error instanceof Error ? error.message : "sandbox_preview_unavailable";
-      return context.json({ error: message }, 409);
+    if (project.enabled === false) return context.json({ error: "pages_disabled" }, 403);
+    try {
+      const target = await resolveTarget(project);
+      return { project, target, actor };
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : "sandbox_preview_unavailable";
+      if (reason === "pages_disabled") return context.json({ error: reason }, 403);
+      const legacy = context.req.path.endsWith("/preview/launch");
+      const code = legacy || reason === "sandbox_preview_unavailable" ? reason : "pages_unavailable";
+      return context.json({ error: code }, 409);
     }
+  }
 
+  routes.post("/projects/:projectId/pages/catalog", async (context) => {
+    const access = await openProject(context);
+    if (access instanceof Response) return access;
+    try {
+      const request = new Request("http://workspace/__autoforum_workspace/status");
+      const status = await proxyRequest(request, access.target, "workspace", Buffer.alloc(0));
+      if (status.status !== 200) return context.json({ error: "sandbox_preview_unavailable" }, 409);
+      const data = catalogSchema.parse(JSON.parse(status.body.toString("utf8")));
+      if (!data.revision) return context.json({ error: data.error ? "pages_unavailable" : "sandbox_preview_unavailable" }, 409);
+      return context.json({ pages: data.pages, revision: data.revision });
+    } catch {
+      return context.json({ error: "pages_unavailable" }, 503);
+    }
+  });
+
+  routes.post("/projects/:projectId/:operation{pages|preview}/launch", async (context) => {
+    const access = await openProject(context);
+    if (access instanceof Response) return access;
+    const { project, target, actor } = access;
+    const pages = context.req.param("operation") === "pages";
+    let viewerId = randomBytes(16).toString("hex");
+    if (pages) {
+      const input = await context.req.json().catch(() => null);
+      if (typeof input?.viewer !== "string" || !/^[a-f0-9]{32}$/.test(input.viewer)) return context.json({ error: "invalid_viewer" }, 400);
+      // Only the same forum login and project can mint a new grant for this tab's origin.
+      viewerId = createHmac("sha256", getCookie(context, "autoforum_session")!)
+        .update(`pages/${project.projectId}/${input.viewer}`).digest("hex").slice(0, 32);
+    }
     discardExpired();
     const code = generateSecret();
-    const viewer = viewerOrigin(context, randomBytes(16).toString("hex"));
+    const viewer = viewerOrigin(context, viewerId);
     launches.set(secretKey(code), {
       project,
+      exchange: pages,
       userId: actor.id,
       ...viewer,
       forumOrigin: forumOrigin(context),
       target,
       expiresAt: Date.now() + LAUNCH_LIFETIME_MS,
     });
+    if (pages) return context.json({ origin: viewer.origin, code });
     return context.json({ url: `${viewer.origin}/.autoforum/launch?code=${encodeURIComponent(code)}` });
   });
 
@@ -275,15 +322,27 @@ export function createPreviewFeature(
     discardExpired();
 
     const path = new URL(context.req.url).pathname;
-    if (path === "/.autoforum/launch") {
-      const code = context.req.query("code");
+    const exchange = path === "/.autoforum/session";
+    const probe = path === "/.autoforum/check";
+    if (exchange || probe) {
+      const origin = exactBrowserOrigin(context);
+      if (context.req.method !== "POST" || !origin) return context.text("Forbidden", 403);
+      context.header("access-control-allow-origin", origin);
+      context.header("access-control-allow-credentials", "true");
+      context.header("vary", "Origin");
+      context.header("cache-control", "no-store");
+    }
+    if (path === "/.autoforum/launch" || exchange) {
+      if (exchange && Number(context.req.header("content-length") ?? 0) > 128) return context.text("Invalid request", 400);
+      const code = exchange ? await context.req.text() : context.req.query("code");
       const key = code ? secretKey(code) : "";
       const launch = launches.get(key);
-      if (!launch || launch.host !== host || launch.expiresAt <= Date.now()) {
+      if (!launch || launch.exchange !== exchange || launch.host !== host || launch.expiresAt <= Date.now() || (exchange && launch.forumOrigin !== exactBrowserOrigin(context))) {
         return responseWithPolicy(401, "Invalid or expired preview launch.", process.env.APP_ORIGIN ?? "'none'");
       }
       launches.delete(key);
-      if (!await authorizedProject(database, launch.userId, launch.project.projectId)) {
+      const project = await authorizedProject(database, launch.userId, launch.project.projectId);
+      if (!project || project.enabled === false) {
         return responseWithPolicy(401, "Preview access is no longer available.", launch.forumOrigin);
       }
       const secret = generateSecret();
@@ -297,25 +356,25 @@ export function createPreviewFeature(
         maxAge: Math.floor(SESSION_LIFETIME_MS / 1_000),
       });
       applyPolicy(context, launch.forumOrigin);
-      return context.redirect("/", 302);
+      return exchange ? context.json({ lifetimeMs: SESSION_LIFETIME_MS }) : context.redirect("/", 302);
     }
-    if (path.startsWith("/.autoforum/")) {
+    if (!probe && path.startsWith("/.autoforum/")) {
       return responseWithPolicy(404, "Not found.", process.env.APP_ORIGIN ?? "'none'");
     }
 
     const secret = getCookie(context, SECURE_COOKIE) ?? getCookie(context, DEVELOPMENT_COOKIE);
     const session = secret ? sessions.get(secretKey(secret)) : undefined;
     if (!session || session.host !== host || session.expiresAt <= Date.now()) {
-      if (secret) {
-        deleteCookie(context, SECURE_COOKIE, { path: "/" });
-        deleteCookie(context, DEVELOPMENT_COOKIE, { path: "/" });
-      }
-      return responseWithPolicy(401, "Preview session unavailable.", process.env.APP_ORIGIN ?? "'none'");
+      if (probe) return context.json({ error: "pages_unavailable" }, 401);
+      return responseWithPolicy(401, "This page is unavailable.", process.env.APP_ORIGIN ?? "'none'", new Headers({ "x-autoforum-page-access": "expired" }));
     }
-    if (!await authorizedProject(database, session.userId, session.project.projectId)) {
+    const project = await authorizedProject(database, session.userId, session.project.projectId);
+    if (!project || project.enabled === false) {
       sessions.delete(secretKey(secret!));
-      return responseWithPolicy(401, "Preview access is no longer available.", session.forumOrigin);
+      if (probe) return context.json({ error: project ? "pages_disabled" : "project_not_found" }, 403);
+      return responseWithPolicy(401, "You no longer have access to this page.", session.forumOrigin, new Headers({ "x-autoforum-page-access": "denied" }));
     }
+    if (probe) return context.json({ ok: true });
     if (context.req.header("upgrade")) return responseWithPolicy(426, "WebSockets are not supported.", session.forumOrigin);
     if (!["GET", "HEAD", "OPTIONS"].includes(context.req.method) && context.req.header("origin") !== session.origin) {
       return responseWithPolicy(403, "Preview origin refused.", session.forumOrigin);
@@ -331,7 +390,8 @@ export function createPreviewFeature(
         ? error.message
         : "sandbox_preview_unavailable";
       const status = message.includes("too_large") ? 413 : 502;
-      return responseWithPolicy(status, message, session.forumOrigin);
+      const description = session.exchange && status === 502 ? "This Page is temporarily unavailable." : message;
+      return responseWithPolicy(status, description, session.forumOrigin);
     }
   };
 

@@ -13,6 +13,7 @@ import type { SystemLog } from "./logging/system.ts";
 import { createPublishRoutes } from "./forum/publish.ts";
 import { createForumQueryRoutes } from "./forum/queries.ts";
 import { createSubforumRoutes } from "./forum/subforums.ts";
+import { createForumDraftRoutes } from "./forum/drafts.ts";
 import { createThreadRoutes } from "./forum/threads.ts";
 import { createMcpRoutes } from "./mcp.ts";
 import { createChatgptRoutes } from "./model-adapters/chatgpt.ts";
@@ -25,7 +26,7 @@ import { createPreviewFeature, previewFrameSource } from "./workspace/preview.ts
 import { createProjectRoutes } from "./projects.ts";
 import {
   createSandboxLifecycleRoutes,
-  getProjectPreviewTarget,
+  prepareProjectPages,
   synchronizeProjectSidecar,
   workspaceShellIsAvailable,
   type ProjectSandboxIdentity,
@@ -52,10 +53,11 @@ export interface AppDependencies {
 
 export function createApp(dependencies: AppDependencies) {
   const app = new Hono();
+  const preparePages = (project: ProjectSandboxIdentity) => prepareProjectPages(dependencies.database!, project, dependencies.serviceAccessSidecar?.(project));
   const preview = dependencies.database ? createPreviewFeature(
     dependencies.database,
     async (project) => {
-      const target = await getProjectPreviewTarget(project);
+      const target = await preparePages(project);
       if (!await workspaceShellIsAvailable(target)) throw new Error("sandbox_preview_unavailable");
       return target;
     },
@@ -86,7 +88,7 @@ export function createApp(dependencies: AppDependencies) {
   if (dependencies.webRoot) {
     app.use("*", async (context, next) => {
       await next();
-      context.header("Content-Security-Policy", `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-src ${previewFrameSource()}; frame-ancestors 'self'; form-action 'self'`);
+      context.header("Content-Security-Policy", `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' ${previewFrameSource()}; object-src 'none'; base-uri 'none'; frame-src ${previewFrameSource()}; frame-ancestors 'self'; form-action 'self'`);
       context.header("X-Content-Type-Options", "nosniff");
       context.header("Referrer-Policy", "same-origin");
     });
@@ -112,6 +114,7 @@ export function createApp(dependencies: AppDependencies) {
     app.route("/api/projects", createProjectRoutes(dependencies.database, dependencies.enqueueAgentTurns));
     app.route("/api", createMcpCredentialRoutes(dependencies.database));
     app.route("/api", createSubforumRoutes(dependencies.database));
+    app.route("/api", createForumDraftRoutes(dependencies.database, dependencies.enqueueAgentTurns));
     app.route("/api", createThreadRoutes(dependencies.database, dependencies.enqueueAgentTurns));
     app.route("/api", createPublishRoutes(dependencies.database, dependencies.enqueueAgentTurns));
     app.route("/api", createForumQueryRoutes(dependencies.database));
@@ -136,7 +139,7 @@ export function createApp(dependencies: AppDependencies) {
     app.route("/api/model-access/claude-code", createClaudeCodeRoutes(dependencies.database));
     app.route("/api/model-access/models", createModelCatalogRoutes(dependencies.database));
     app.route("/api/model-access/api-keys", createModelApiKeyRoutes(dependencies.database));
-    if (dependencies.agentLog) app.route("/api", createChatRoutes(dependencies.database, dependencies.agentLog, dependencies.serviceAccess));
+    if (dependencies.agentLog) app.route("/api", createChatRoutes(dependencies.database, dependencies.agentLog, dependencies.serviceAccess, preparePages));
     app.route("/mcp", createMcpRoutes(dependencies.database, dependencies.enqueueAgentTurns));
   }
 

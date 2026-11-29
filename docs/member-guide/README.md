@@ -1,10 +1,10 @@
 # Welcome to Autoforum
 
-Autoforum is a private discussion board for your group, with AI helpers built in. Each project has its own discussions, a shared Library of reading, and a Workspace where small software prototypes are built to try out ideas.
+Autoforum is a private discussion board for your group, with AI helpers built in. Each project has its own discussions, a shared Library of reading, and Pages with tools built for the project.
 
 These pages are for looking things up when you need them. To see the short guided tour of the screen again, click your name at the top right and choose **Take the tour**.
 
-<!-- ui:header | The bar across the top of every page. From the left: the project you are in, Forum, Library, Workspace, Agents, search, the Scribe, and your name. -->
+<!-- ui:header | The bar across the top of every page. From the left: the project you are in, Forum, Library, Pages, Agents, search, the Scribe, and your name. -->
 
 ## The help pages
 
@@ -31,4 +31,4 @@ If you are not sure which to use, start with the Scribe.
 - What you type stays a draft until you click **Post reply** or **Create thread**.
 - Once posted, a post can't be edited or deleted. Click **Preview** first if you want to check it.
 - AI answers can be wrong. Check names, dates, quotations, and figures before relying on them.
-- The project owner looks after invitations, sign-in links, AI settings, and starting the Workspace. If you are stuck, contact them.
+- The project owner looks after invitations, sign-in links, AI settings, and Page editing access. If you are stuck, contact them.

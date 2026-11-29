@@ -1,5 +1,5 @@
-// The header: brand, the project you are in, the four destinations (Forum, Library, Workspace, Agents), search, the
-// Scribe's button, and who you are. The Workspace entry carries the sandbox's state; the Agents entry shows activity.
+// The header: brand, the project you are in, the four destinations (Forum, Library, Pages, Agents), search, the
+// Scribe's button, and who you are. The Agents entry shows activity.
 // The data-tour attributes are what the first-visit tour points at (chrome/Onboarding.tsx).
 
 import { useEffect, useState, type FormEvent } from "react";
@@ -12,7 +12,7 @@ import { flashFailure, icons, Modal, Popover } from "../components/ui.tsx";
 import { dock, dockShowing, toggleScribe, type DockContext } from "../state/dock.ts";
 import { startTour } from "../state/onboarding.ts";
 import { useProject } from "../state/project.tsx";
-import { keys, useConversations, useSandbox } from "../state/queries.ts";
+import { keys, useConversations } from "../state/queries.ts";
 import { chat } from "../state/scribe.ts";
 import { AgentsNav } from "./AgentsNav.tsx";
 
@@ -28,15 +28,6 @@ export const BrandMark = ({ className = "brand-mark" }: { className?: string }) 
     <rect x="2.5" y="28.5" width="27" height="1.8" />
   </svg>
 );
-
-/** Beside "Workspace": green while the sandbox runs, pulsing while the Scribe is working. */
-function SandboxDot({ scribeBusy }: { scribeBusy: boolean }) {
-  const { projectId } = useProject();
-  const sandbox = useSandbox(projectId, true, scribeBusy);
-  const state = sandbox.data?.state ?? "unknown";
-  const title = sandbox.data ? `The sandbox is ${state === "absent" ? "not created yet" : state}${scribeBusy ? "; the Scribe is working" : ""}` : "The sandbox's state is unknown";
-  return <i className={`nav-dot ${state} ${scribeBusy ? "busy" : ""}`} title={title} />;
-}
 
 function ScribeButton({ context, busy }: { context: DockContext; busy: boolean }) {
   const { projectId } = useProject();
@@ -75,7 +66,7 @@ function NewProject({ onClose }: { onClose(): void }) {
   return (
     <Modal title="New project" onClose={onClose}>
       <form className="form" onSubmit={submit}>
-        <p className="muted small">A project has its own forum, library, and sandbox. You are added to it; add other people and agents in its settings.</p>
+        <p className="muted small">A project has its own forum, library, and Pages. You are added to it; add other people and agents in its settings.</p>
         <label>Name <input value={name} onChange={(event) => setName(event.target.value)} required maxLength={100} autoFocus /></label>
         <div>
           <span className="field-label">Research objectives <span className="muted">(optional)</span></span>
@@ -127,7 +118,7 @@ export function Header({ page, context }: { page: string; context: DockContext }
       <select
         className="project-select"
         aria-label="Project"
-        title="The project you are in: its forum, library, and sandbox"
+        title="The project you are in: its forum, library, and Pages"
         value={projectId}
         onChange={(event) => {
           const value = event.target.value;
@@ -144,8 +135,8 @@ export function Header({ page, context }: { page: string; context: DockContext }
       <nav aria-label="Main">
         <a href={link(projectId, "forum")} className={forum ? "active" : ""} data-tour="forum" title="Threads and search">Forum</a>
         <a href={link(projectId, "library")} className={page === "library" ? "active" : ""} data-tour="library" title="Sources and their excerpts">Library</a>
-        <a href={link(projectId, "workspace")} className={page === "workspace" ? "active" : ""} data-tour="workspace" title="The project's interactive workspace pages">
-          Workspace<SandboxDot scribeBusy={scribeBusy} />
+        <a href={link(projectId, "pages")} className={page === "pages" ? "active" : ""} data-tour="pages" title="The project's interactive Pages">
+          Pages
         </a>
         <AgentsNav active={page === "agents"} />
       </nav>

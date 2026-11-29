@@ -3,26 +3,23 @@
 //
 // A conversation is private to you. Its header names it and switches between conversations; a bar under the header
 // says what it is about when it was started from a thread or a record. Your messages sit on the right; the Scribe's
-// replies read as documents on the left, each with ways to carry it into the forum (as a reply or a new thread: a
-// draft is ordinary text in the normal composer, posted under your name only when you post it). The model it is
-// asked with is a chip in the composer.
+// replies link to private drafts in the forum. The model is chosen in the composer.
 
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { api, type AgentRecord, type ChatMessage, type Conversation, type ThinkingLevel } from "../lib/api.ts";
+import { type AgentRecord, type ChatMessage, type Conversation, type ForumDraft, type ThinkingLevel } from "../lib/api.ts";
 import { describeError, plural } from "../lib/format.ts";
 import { invalidate } from "../lib/query.ts";
-import { addressLink, navigate, path, useRoute } from "../lib/router.ts";
+import { addressLink, forumDraftPath, useRoute } from "../lib/router.ts";
 import { Markdown, plainLine } from "../components/Markdown.tsx";
 import { ModelPicker } from "../components/ModelPicker.tsx";
 import { SmartTextarea } from "../components/SmartTextarea.tsx";
 import {
-  copyText, Dots, flash, flashFailure, icons, KindIcon, PanelFrame, Popover, Time, Timer, useAutoGrow,
+  copyText, Dots, flash, icons, KindIcon, PanelFrame, Popover, Time, Timer, useAutoGrow,
 } from "../components/ui.tsx";
-import { hideScribe } from "../state/dock.ts";
-import { appendToReply, appendToThreadDraft, recentThread } from "../state/drafts.ts";
+import { hideScribe, revealForumDraft } from "../state/dock.ts";
 import { useProject } from "../state/project.tsx";
-import { keys, useAgents, useConversations, useMessages, useModelApiKeys, usePreview, useSandbox } from "../state/queries.ts";
+import { keys, useAgents, useConversations, useForumDrafts, useMessages, useModelApiKeys, usePreview } from "../state/queries.ts";
 import {
   chat, dismissFailure, modelIsSet, scribeModel, scribeModelNeedsDefault, selectChat, sendToScribe, setScribeModel, stopScribe, takePrefill, type ScribeModel,
 } from "../state/scribe.ts";
@@ -93,9 +90,9 @@ export function ModelForm({ model, agents, showAgentShortcuts = false, update = 
 
 // ---------------------------------------------------------------------------------------------- messages
 
-const Message = memo(function Message({ message, replyTarget, projectId }: {
+const Message = memo(function Message({ message, drafts, projectId }: {
   message: ChatMessage;
-  replyTarget: { threadId: number; title: string } | null;
+  drafts: ForumDraft[];
   projectId: number;
 }) {
   if (message.role === "system") return <div className="chat-note">{message.body}</div>;
@@ -112,31 +109,13 @@ const Message = memo(function Message({ message, replyTarget, projectId }: {
       <Markdown text={message.body} />
       <div className="msg-actions">
         <button type="button" className="link" onClick={() => void copyText(message.body)}>Copy</button>
-        {replyTarget ? (
-          <button
-            type="button"
-            className="link"
-            title={`Add this to your reply draft in “${replyTarget.title}”. Nothing is posted until you post it.`}
-            onClick={() => {
-              appendToReply(projectId, replyTarget.threadId, message.body);
-              navigate(`${path(projectId, "t", replyTarget.threadId)}?compose=1`);
-              flash("Added to your reply draft", "ok");
-            }}
-          >
-            Use as reply
-          </button>
-        ) : null}
-        <button
-          type="button"
-          className="link"
-          title="Start a new thread with this as its opening post. Nothing is posted until you post it."
-          onClick={() => {
-            appendToThreadDraft(projectId, message.body);
-            navigate(`${path(projectId, "forum")}?new=1`);
-          }}
-        >
-          Use as new thread
-        </button>
+        {drafts.map((draft) => (
+          <a key={draft.id} href={`#${forumDraftPath(projectId, draft)}`} onClick={(event) => {
+            if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+            revealForumDraft();
+            document.getElementById(`forum-draft-${draft.id}`)?.scrollIntoView({ block: "center" });
+          }}>{draft.title ? `View draft: ${draft.title}` : "View reply draft"}</a>
+        ))}
       </div>
     </article>
   );
@@ -158,7 +137,7 @@ function AnchorBar({ projectId, address, onClear }: { projectId: number; address
 
 function suggestionsFor(page: string | undefined, anchor: string | null, workspaceAccess: boolean): string[] {
   if (anchor) return [`Summarize the discussion in [[${anchor}]] so far.`, `Which claims in [[${anchor}]] still lack evidence?`, `Draft a reply for [[${anchor}]] that `];
-  if (page === "workspace" && workspaceAccess) return ["What is in the workspace right now?", "Build a workspace page that ", "Run the project's tests and tell me what fails."];
+  if (page === "pages" && workspaceAccess) return ["Create a Page that ", "Help me change a Page that "];
   return ["What has this project been discussing lately?", "Find what the forum says about ", "Draft a new thread about "];
 }
 
@@ -181,7 +160,6 @@ function ConversationView({ selected, conversation, agents }: { selected: number
   const pending = conversation ? state.pending[conversation.id] : undefined;
   const running = Boolean(pending) || conversation?.status === "running";
   const failure = conversation ? state.failures[conversation.id] : undefined;
-  const sandbox = useSandbox(projectId, canEditWorkspace, running);
   const anchor = conversation ? conversation.anchor : state.anchors[projectId] ?? null;
   const log = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -245,9 +223,7 @@ function ConversationView({ selected, conversation, agents }: { selected: number
     });
   };
 
-  // The thread being read (or the last one read) is where "Use as reply" puts a draft.
-  const replyTarget = recentThread(projectId);
-  const stopped = canEditWorkspace && sandbox.data && sandbox.data.state !== "running";
+  const drafts = useForumDrafts(projectId);
 
   return (
     <div className="chat">
@@ -265,8 +241,8 @@ function ConversationView({ selected, conversation, agents }: { selected: number
             <span className="chat-intro-mark">{icons.quill}</span>
             <h3>Ask the Scribe</h3>
             <p>{canEditWorkspace
-              ? "It reads this project's forum and sources, drafts posts for you to publish, and builds and runs things in the project sandbox. This conversation is private to you."
-              : "It reads this project's forum and sources, researches the web, and drafts posts for you to publish. This conversation is private to you; it cannot access the shared sandbox."}</p>
+              ? "It reads this project's forum and sources, drafts posts for you to publish, and creates and edits Pages with you. This conversation is private to you."
+              : "It reads this project's forum and sources, researches the web, and drafts posts for you to publish. This conversation is private to you."}</p>
             <div className="chat-starters">
               {suggestionsFor(route.segments[1], anchor, canEditWorkspace).map((starter) => (
                 <button type="button" key={starter} onClick={() => (write(starter), input.current?.focus())}>{starter.trimEnd()}{starter.endsWith(" ") ? "…" : ""}</button>
@@ -274,7 +250,7 @@ function ConversationView({ selected, conversation, agents }: { selected: number
             </div>
           </div>
         ) : null}
-        {list.map((message) => <Message key={message.id} message={message} replyTarget={replyTarget} projectId={projectId} />)}
+        {list.map((message) => <Message key={message.id} message={message} drafts={(drafts.data ?? []).filter((draft) => draft.messageId === message.id)} projectId={projectId} />)}
         {waitingToShow ? <div className="msg mine sending"><Markdown text={pending.body} /></div> : null}
         {running ? (
           <div className="msg working" role="status">
@@ -307,37 +283,13 @@ function ConversationView({ selected, conversation, agents }: { selected: number
         ) : null}
       </div>
 
-      {stopped ? (
-        <div className="chat-sandbox small">
-          <span className={`nav-dot ${sandbox.data?.state === "stopped" ? "" : "absent"}`} />
-          {sandbox.data?.imageAvailable === false
-            ? <span>The sandbox image is not built yet (<code>npm run sandbox:build</code>), so the Scribe cannot use the workspace.</span>
-            : <span>The sandbox is not running, so the Scribe cannot use the workspace.</span>}
-          {isOwner && sandbox.data?.imageAvailable !== false ? (
-            <button
-              type="button"
-              className="link"
-              onClick={(event) => {
-                const button = event.currentTarget;
-                button.disabled = true;
-                api(`/projects/${projectId}/sandbox/start`, { method: "POST" })
-                  .then(() => (invalidate(keys.sandbox(projectId)), invalidate(keys.workspace(projectId)), flash("The sandbox is running", "ok")), flashFailure)
-                  .finally(() => { button.disabled = false; });
-              }}
-            >
-              Start it
-            </button>
-          ) : null}
-        </div>
-      ) : null}
-
       <form className="chat-composer" onSubmit={(event) => (event.preventDefault(), send())}>
         <SmartTextarea
           textareaRef={input}
           rows={1}
           value={text}
           onValue={write}
-          placeholder={running ? "The Scribe is replying. Write your next message…" : list.length ? "Reply to the Scribe…" : canEditWorkspace ? "Ask about the forum, or for something built in the sandbox…" : "Ask about the forum, a source, or a draft…"}
+          placeholder={running ? "The Scribe is replying. Write your next message…" : list.length ? "Reply to the Scribe…" : canEditWorkspace ? "Ask about the forum, or describe a Page to build…" : "Ask about the forum, a source, or a draft…"}
           aria-label="Message the Scribe"
           onKeyDown={(event) => {
             if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
