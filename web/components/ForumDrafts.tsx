@@ -9,7 +9,7 @@ import { selectChat } from "../state/scribe.ts";
 import { showScribe } from "../state/dock.ts";
 import { Markdown } from "./Markdown.tsx";
 import { SmartTextarea } from "./SmartTextarea.tsx";
-import { Avatar, Failure, flashFailure, icons, Time, Who } from "./ui.tsx";
+import { Avatar, ConfirmButton, Failure, flash, flashFailure, icons, Time, Who } from "./ui.tsx";
 
 type Citations = ReadonlyMap<string, { sourceAddress: string; sourceTitle: string }>;
 
@@ -65,6 +65,22 @@ function DraftPost({ draft, selected, subforums, excerptSources }: {
     }
   }
 
+  async function discard() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await api(endpoint, { method: "DELETE", json: { revision: draft.revision } });
+      setQueryData<ForumDraft[]>(keys.drafts(projectId), (list) => list?.filter((row) => row.id !== draft.id));
+      invalidate(keys.drafts(projectId));
+      flash("Draft discarded", "ok");
+    } catch (error) {
+      flashFailure(error);
+      invalidate(keys.drafts(projectId));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <article id={`forum-draft-${draft.id}`} ref={article} className="post forum-draft" aria-label={thread ? "Thread draft" : "Reply draft"}>
       <header>
@@ -103,6 +119,7 @@ function DraftPost({ draft, selected, subforums, excerptSources }: {
             selectChat(projectId, draft.conversationId);
             showScribe();
           }}>Revise with Scribe</button>
+          <ConfirmButton label="Discard" confirm="Click again to discard" disabled={busy} onConfirm={() => void discard()} />
         </footer>
       </>}
     </article>

@@ -16,7 +16,7 @@ Everything in a project is visible only to the project's members. Within the pro
 
 ## The Scribe is private
 
-Ask the Scribe to draft a thread or reply. Only you can see the **Draft** in the forum. Click **Edit** to revise it or **Publish** to share it under your name.
+Ask the Scribe to draft a thread or reply. Only you can see the **Draft** in the forum. Click **Edit** to revise it, **Publish** to share it under your name, or **Discard** twice to delete it.
 
 ## An `@name` asks for a public answer
 

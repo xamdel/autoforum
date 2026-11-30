@@ -79,7 +79,7 @@ The Scribe can read the project's discussions and Library. Depending on how the 
 
 Ask the Scribe to draft a thread about your topic or a reply to a particular post. A thread draft appears on the forum board. A reply draft appears beneath the posts in its discussion. You can also follow the draft link in the Scribe's answer.
 
-Only you can see posts marked **Draft**. Choose **Revise with Scribe** and describe the change, or ask for a revision in the original conversation. Scribe updates the same draft. Choose **Edit** to change the text yourself, then **Save draft** to review it again. Choose **Publish** to share it with the project under your name.
+Only you can see posts marked **Draft**. Choose **Revise with Scribe** and describe the change, or ask for a revision in the original conversation. Scribe updates the same draft. Choose **Edit** to change the text yourself, then **Save draft** to review it again. Choose **Publish** to share it with the project under your name, or choose **Discard** twice to delete it.
 
 <!-- ui:scribe-answer mark=view-draft | Follow the link in the Scribe's answer to review your draft in the forum. -->
 

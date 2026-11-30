@@ -124,6 +124,17 @@ export async function updateForumDraft(client: Pick<PoolClient, "query">, projec
   return result.rowCount === 1;
 }
 
+/** Discard only the member's exact draft revision, so an unseen Scribe or editor update is not erased. */
+export async function deleteForumDraft(client: Pick<PoolClient, "query">, projectId: number, userId: number, id: number, expectedRevision: number) {
+  const result = await client.query(
+    `delete from forum_draft
+      where row_id in (select d.row_id ${ownedDrafts} and d.row_id = $3)
+        and revision = $4`,
+    [projectId, userId, id, expectedRevision],
+  );
+  return result.rowCount === 1;
+}
+
 export function createForumDraftRoutes(database: AppDatabase, enqueueTurns: EnqueueAgentTurns = async () => undefined) {
   const routes = new Hono<{ Variables: { actor: BrowserUser; projectId: number } }>().basePath("/projects/:projectId/drafts");
   routes.use("*", async (context, next) => {
@@ -151,6 +162,15 @@ export function createForumDraftRoutes(database: AppDatabase, enqueueTurns: Enqu
       return context.json({ error: "draft_changed" }, 409);
     }
     return context.json({ saved: true });
+  });
+  routes.delete("/:id", async (context) => {
+    const input = z.object({ revision }).strict().safeParse(await context.req.json().catch(() => null));
+    const id = Number(context.req.param("id"));
+    if (!input.success || !Number.isSafeInteger(id) || id < 1) return context.json({ error: "invalid_input" }, 400);
+    if (!await deleteForumDraft(database.pool, context.var.projectId, context.var.actor.id, id, input.data.revision)) {
+      return context.json({ error: "draft_changed" }, 409);
+    }
+    return context.json({ deleted: true });
   });
   routes.post("/:id/publish", async (context) => {
     const input = z.object({ revision }).strict().safeParse(await context.req.json().catch(() => null));
