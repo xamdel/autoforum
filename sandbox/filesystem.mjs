@@ -295,6 +295,45 @@ async function catalogCategory(name) {
   return entries;
 }
 
+const SOURCE_FILE_EXT = /\.(?:ts|tsx|js|jsx|mjs|cjs)$/;
+const MODULE_IMPORT_RE = /(?:from|import|require)\s*\(?\s*['"][^'"]*\/modules\/([a-z0-9][a-z0-9_-]{0,63})(?:\/|['"])/g;
+
+async function pageModuleImports(pageDir) {
+  const found = new Set();
+  const stack = [pageDir];
+  let filesScanned = 0;
+  while (stack.length && filesScanned < 50) {
+    const current = stack.pop();
+    let dir;
+    try {
+      dir = await opendir(current);
+    } catch {
+      continue;
+    }
+    for await (const entry of dir) {
+      if (entry.isSymbolicLink() || entry.name.startsWith(".") || entry.name === "node_modules") continue;
+      const target = path.join(current, entry.name);
+      if (entry.isDirectory()) {
+        stack.push(target);
+      } else if (entry.isFile() && SOURCE_FILE_EXT.test(entry.name)) {
+        filesScanned += 1;
+        if (filesScanned > 50) break;
+        try {
+          const stat = await lstat(target);
+          if (stat.size > 256 * 1024) continue;
+          const text = (await readFile(target)).toString("utf8");
+          for (const match of text.matchAll(MODULE_IMPORT_RE)) {
+            if (match[1]) found.add(match[1]);
+          }
+        } catch {
+          // Ignore unreadable files during best-effort catalog scan.
+        }
+      }
+    }
+  }
+  return [...found].sort();
+}
+
 async function workspaceCatalog() {
   const modules = await catalogCategory("modules");
   const pages = [];
@@ -305,8 +344,9 @@ async function workspaceCatalog() {
       if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
       if (pages.length >= MAX_CATALOG_ENTRIES) throw new Error("workspace_catalog_too_large");
       let description = null;
+      const pageDir = path.join(pagesRoot, entry.name);
       try {
-        const descriptor = path.join(pagesRoot, entry.name, "page.json");
+        const descriptor = path.join(pageDir, "page.json");
         const file = await lstat(descriptor);
         if (file.isFile() && !file.isSymbolicLink() && file.size <= 16 * 1024) {
           const metadata = JSON.parse((await readFile(descriptor)).toString("utf8"));
@@ -318,7 +358,8 @@ async function workspaceCatalog() {
       } catch (error) {
         if (!(error && typeof error === "object" && error.code === "ENOENT")) throw error;
       }
-      pages.push({ name: entry.name, description });
+      const importedModules = await pageModuleImports(pageDir);
+      pages.push({ name: entry.name, description, ...(importedModules.length ? { modules: importedModules } : {}) });
     }
   } catch (error) {
     if (!(error && typeof error === "object" && error.code === "ENOENT")) throw error;

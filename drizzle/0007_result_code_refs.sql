@@ -1,0 +1,1 @@
+ALTER TABLE "result" ADD COLUMN "code_refs" text[] DEFAULT '{}'::text[] NOT NULL;

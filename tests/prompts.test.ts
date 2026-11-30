@@ -36,6 +36,7 @@ test("forum agent contract focuses on forum work, Pages/modules, and excludes pr
   assert.match(prompt, /Leave clarifying questions for a person, rhetorical prompts/);
   assert.doesNotMatch(prompt, /`implements`/);
   assert.match(prompt, /Project Pages and reusable modules/);
+  assert.match(prompt, /inspect_code\(ref, file\?\)/);
   assert.match(prompt, /Never invent Page or module names/);
   assert.match(prompt, /live sandbox workspace for building and running interactive tools, prototypes, and experiments/);
   assert.match(prompt, /A `proposal` is how a forum discussion segues into concrete work in Pages/);
@@ -105,6 +106,8 @@ test("the unified host-side workspace guide loads cleanly and preserves all work
   assert.match(guide, /\/api\/pages\/<slug>\/\*/);
   assert.match(guide, /service_access_not_granted/);
   assert.match(guide, /Never hard-code or store real credentials/);
+  assert.match(guide, /\/usr\/local\/share\/autoforum\/results\.mjs/);
+  assert.match(guide, /publishResult/);
   assert.match(guide, /\.autoforum\/results\/<unique-id>\.json/);
   assert.match(guide, /proposal:<id>.*thread:<id>/);
   assert.match(guide, /non-empty JSON object/);

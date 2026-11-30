@@ -52,6 +52,15 @@ test("context attaches introduced records and expands a repeated address only on
       }
       if (sql.includes("from forum_user u join project_member")) return { rows: [{ handle: "al" }, { handle: "critic" }] };
       if (sql.includes("from research_objective")) return { rows: [{ localId: 11, label: "Primary aim", body: "Determine which approach is most reliable." }] };
+      if (sql.includes("from result r left join discourse_object")) {
+        return { rows: [{
+          localId: 19,
+          proposalLocalId: 15,
+          outputs: { score: 8.5, demo: { page: "/blind-rating" } },
+          workspaceRevision: "abcdef1234567890",
+          codeRefs: ["page:blind-rating"],
+        }] };
+      }
       if (sql.includes("from discourse_object where")) {
         return { rows: [{
           id: 20, localId: 6, bornInPostId: 1, kind: "evidence", label: "Introduced evidence",
@@ -75,7 +84,7 @@ test("context attaches introduced records and expands a repeated address only on
   const database = { pool: { async connect() { return client; } } } as unknown as AppDatabase;
 
   const rendered = await buildAgentContext(database, 3, 2, undefined, {
-    pages: [{ name: "blind-rating", description: "Anonymous 3D prop judging." }],
+    pages: [{ name: "blind-rating", description: "Anonymous 3D prop judging.", modules: ["workflow-nodes"] }],
     modules: [{ name: "workflow-nodes", description: "Composable asset workflow graph." }],
   });
   assert.match(rendered, /Subforum: Research/);
@@ -83,8 +92,12 @@ test("context attaches introduced records and expands a repeated address only on
   assert.match(rendered, /Project research objectives/);
   assert.match(rendered, /\[\[objective:11\]\] Primary aim/);
   assert.match(rendered, /## Project Pages and reusable modules/);
-  assert.match(rendered, /- blind-rating — Anonymous 3D prop judging\./);
-  assert.match(rendered, /- workflow-nodes — Composable asset workflow graph\./);
+  assert.match(rendered, /- page:blind-rating — Anonymous 3D prop judging\. \(uses: module:workflow-nodes\)/);
+  assert.match(rendered, /- module:workflow-nodes — Composable asset workflow graph\./);
+  assert.match(rendered, /## Published results in this thread/);
+  assert.match(rendered, /### \[\[result:19\]\] \(for \[\[proposal:15\]\] · rev abcdef123456\)/);
+  assert.match(rendered, /Associated code \(inspectable via `inspect_code`\): page:blind-rating, module:workflow-nodes/);
+  assert.match(rendered, /"score": 8\.5/);
   assert.match(rendered, /evidence \[\[evidence:6\]\] — Introduced evidence/);
   assert.match(rendered, /excerpt \[\[excerpt:7\]\] from \[\[source:4\]\]/);
   assert.match(rendered, /### \[\[claim:8\]\] Referenced claim/);

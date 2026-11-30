@@ -293,6 +293,7 @@ export const results = pgTable("result", {
   proposalId: id("proposal_id").references(() => discourseObjects.rowId),
   outputs: jsonb("outputs").$type<Record<string, unknown>>().notNull(),
   workspaceRevision: text("workspace_revision"),
+  codeRefs: text("code_refs").array().notNull().default(sql`'{}'::text[]`),
   createdAt: time("created_at").notNull().defaultNow(),
 }, (table) => [
   uniqueIndex("result_project_local_unique").on(table.projectId, table.localId),

@@ -21,7 +21,7 @@ import { publishProjectThread, publishThreadBaseSchema } from "../forum/threads.
 import { piModelRuntime } from "../model-adapters/pi.ts";
 import { agentSystemPrompt } from "../prompts.ts";
 import type { startQueue } from "../queue.ts";
-import { resolveWorkspaceCatalog } from "../sandbox/filesystem.ts";
+import { inspectScopedWorkspaceCode, resolveWorkspaceCatalog } from "../sandbox/filesystem.ts";
 import { ensureProjectSource } from "../sources/library.ts";
 import { readRemoteSource } from "../sources/reader.ts";
 import { searchWeb } from "../sources/search.ts";
@@ -386,6 +386,22 @@ async function executeTurn(
         return toolText({ address: input.address, ...sourceToolResult(source, input.offset ?? 0) });
       },
     });
+    const inspectCode = defineTool({
+      name: "inspect_code",
+      label: "Inspect Page or module code",
+      description: "Read-only inspection of source files inside a project Page ('page:<slug>') or reusable module ('module:<name>'). Omit file to list source files; supply file to read one UTF-8 file. Returns a workspace_asleep note if the sandbox is currently stopped.",
+      parameters: Type.Object({
+        ref: Type.String({ pattern: "^(page|module):[a-z0-9][a-z0-9_-]{0,63}$" }),
+        file: Type.Optional(Type.String({ minLength: 1, maxLength: 300 })),
+      }, { additionalProperties: false }),
+      async execute(_id, input) {
+        countTool();
+        return toolText(await inspectScopedWorkspaceCode(
+          { projectId: turn!.projectId, publicId: turn!.projectPublicId },
+          input,
+        ));
+      },
+    });
     const publishReply = defineTool({
       name: "publish_reply",
       label: "Publish reply",
@@ -453,7 +469,7 @@ async function executeTurn(
       model,
       thinkingLevel: turn.thinkingLevel,
       noTools: "builtin",
-      customTools: [readAddress, search, webSearch, readWeb, saveSource, readSource, createThread, publishReply],
+      customTools: [readAddress, search, webSearch, readWeb, saveSource, readSource, inspectCode, createThread, publishReply],
       resourceLoader,
       sessionManager: SessionManager.inMemory(process.cwd()),
       settingsManager,

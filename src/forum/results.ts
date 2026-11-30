@@ -4,7 +4,13 @@ import { z } from "zod";
 import type { AppDatabase } from "../db.ts";
 import type { SystemLog } from "../logging/system.ts";
 import { formatAddress, parseAddress, reserveProjectAddresses } from "./addresses.ts";
-import { collectWorkspaceFiles, listWorkspaceDirectory, type WorkspaceEntry } from "../sandbox/filesystem.ts";
+import {
+  collectWorkspaceFiles,
+  listWorkspaceDirectory,
+  resolveWorkspaceCatalog,
+  type WorkspaceCatalog,
+  type WorkspaceEntry,
+} from "../sandbox/filesystem.ts";
 import type { ProjectSandboxIdentity } from "../sandbox/lifecycle.ts";
 import { captureWorkspaceRevision } from "../sandbox/revisions.ts";
 
@@ -16,15 +22,73 @@ const RESULT_SCAN_INTERVAL_MS = 10_000;
 
 const submissionFilePattern = /^([a-z0-9][a-z0-9_-]{0,63})\.json$/;
 const outputKeyPattern = /^[a-z][a-z0-9_-]{0,63}$/;
+const codeNamePattern = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
 export const resultEnvelopeSchema = z.object({
   target: z.string().regex(/^(?:thread|proposal):[1-9]\d*$/),
   outputs: z.record(z.string().regex(outputKeyPattern), z.unknown()),
+  pages: z.array(z.string().regex(codeNamePattern)).max(32).optional(),
+  modules: z.array(z.string().regex(codeNamePattern)).max(32).optional(),
 }).strict().superRefine((value, context) => {
   const count = Object.keys(value.outputs).length;
   if (count < 1) context.addIssue({ code: "custom", path: ["outputs"], message: "outputs must not be empty" });
   if (count > 64) context.addIssue({ code: "custom", path: ["outputs"], message: "outputs has at most 64 keys" });
 });
+
+function collectPageSlugsFromOutputs(value: unknown, pages: Set<string>, depth = 0): void {
+  if (depth > 4 || !value || typeof value !== "object") return;
+  if (Array.isArray(value)) {
+    for (const item of value) collectPageSlugsFromOutputs(item, pages, depth + 1);
+    return;
+  }
+  const record = value as Record<string, unknown>;
+  if (typeof record.page === "string") {
+    const slug = record.page.trim().replace(/^\/+/, "").split(/[/?#]/)[0] ?? "";
+    if (codeNamePattern.test(slug)) pages.add(slug);
+  }
+  for (const child of Object.values(record)) {
+    collectPageSlugsFromOutputs(child, pages, depth + 1);
+  }
+}
+
+/** Collects page:<slug> and module:<name> references for a result, auto-expanding Page → imported modules via catalog. */
+export function deriveResultCodeRefs(
+  input: {
+    pages?: readonly string[];
+    modules?: readonly string[];
+    outputs?: Record<string, unknown>;
+    existingCodeRefs?: readonly string[];
+  },
+  catalog?: WorkspaceCatalog | null,
+): string[] {
+  const pages = new Set<string>();
+  const modules = new Set<string>();
+  for (const ref of input.existingCodeRefs ?? []) {
+    if (ref.startsWith("page:")) pages.add(ref.slice(5));
+    else if (ref.startsWith("module:")) modules.add(ref.slice(7));
+  }
+  for (const page of input.pages ?? []) {
+    const slug = page.trim().replace(/^\/+/, "");
+    if (codeNamePattern.test(slug)) pages.add(slug);
+  }
+  for (const mod of input.modules ?? []) {
+    const name = mod.trim().replace(/^\/+/, "");
+    if (codeNamePattern.test(name)) modules.add(name);
+  }
+  if (input.outputs) collectPageSlugsFromOutputs(input.outputs, pages);
+  if (catalog) {
+    const pageMap = new Map(catalog.pages.map((entry) => [entry.name, entry.modules ?? []]));
+    for (const slug of pages) {
+      for (const mod of pageMap.get(slug) ?? []) {
+        if (codeNamePattern.test(mod)) modules.add(mod);
+      }
+    }
+  }
+  return [
+    ...[...pages].sort().map((slug) => `page:${slug}`),
+    ...[...modules].sort().map((name) => `module:${name}`),
+  ];
+}
 
 /** Gives malformed producers a protocol-level error instead of Zod's generic record diagnostic. */
 export function parseResultEnvelope(value: unknown): z.infer<typeof resultEnvelopeSchema> {
@@ -82,6 +146,7 @@ export async function storeResultEnvelope(
   submissionId: string,
   envelope: z.infer<typeof resultEnvelopeSchema>,
   workspaceRevision: string,
+  codeRefs: string[] = deriveResultCodeRefs(envelope),
 ): Promise<string | null> {
   const client = await database.pool.connect();
   try {
@@ -97,9 +162,9 @@ export async function storeResultEnvelope(
     const target = await resolveTarget(client, projectId, envelope.target);
     const localId = await reserveProjectAddresses(client, projectId, 1);
     await client.query(
-      `insert into result (project_id, local_id, submission_id, thread_id, proposal_id, outputs, workspace_revision)
-       values ($1, $2, $3, $4, $5, $6, $7)`,
-      [projectId, localId, submissionId, target.threadId, target.proposalId, envelope.outputs, workspaceRevision],
+      `insert into result (project_id, local_id, submission_id, thread_id, proposal_id, outputs, workspace_revision, code_refs)
+       values ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [projectId, localId, submissionId, target.threadId, target.proposalId, envelope.outputs, workspaceRevision, codeRefs],
     );
     await client.query("commit");
     return formatAddress("result", localId);
@@ -200,14 +265,17 @@ export async function importProjectResults(
     return { imported, rejected };
   }
 
+  const catalog = await resolveWorkspaceCatalog(database, project).catch(() => null);
   for (const item of targetChecked) {
     try {
+      const codeRefs = deriveResultCodeRefs(item.envelope, catalog);
       const address = await storeResultEnvelope(
         database,
         project.projectId,
         item.submissionId,
         item.envelope,
         workspaceRevision,
+        codeRefs,
       );
       if (address) imported.push({ submissionId: item.submissionId, address });
     } catch (error) {
@@ -226,11 +294,12 @@ export async function listThreadResults(database: AppDatabase, projectId: number
     proposalLocalId: number | null;
     expectedOutputs: Record<string, unknown> | null;
     workspaceRevision: string | null;
+    codeRefs: string[];
     createdAt: Date;
   }>(
     `select r.row_id as id, r.local_id as "localId", r.submission_id as "submissionId", r.outputs,
             d.local_id as "proposalLocalId", d.expected_outputs as "expectedOutputs",
-            r.workspace_revision as "workspaceRevision", r.created_at as "createdAt"
+            r.workspace_revision as "workspaceRevision", r.code_refs as "codeRefs", r.created_at as "createdAt"
        from result r left join discourse_object d on d.row_id = r.proposal_id
       where r.project_id = $1 and r.thread_id = $2
       order by r.local_id`,

@@ -22,6 +22,7 @@ COPY --chmod=0555 filesystem.mjs /usr/local/bin/autoforum-filesystem.mjs
 COPY --chmod=0555 workspace-revision.mjs /usr/local/bin/autoforum-workspace-revision.mjs
 COPY --chmod=0555 network-sidecar.py /usr/local/bin/autoforum-network-sidecar
 COPY --chmod=0444 service-access.md /usr/local/share/autoforum/service-access.md
+COPY --chmod=0444 results.mjs results.d.mts /usr/local/share/autoforum/
 COPY --chmod=0444 workspace-README.md pages-README.md modules-README.md workspace-gitignore /usr/local/share/autoforum/
 
 ENV HOME=/home/sandbox \

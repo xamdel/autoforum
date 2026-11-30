@@ -54,6 +54,7 @@ export interface WorkspaceFile {
 const catalogEntrySchema = z.object({
   name: z.string().min(1).max(255),
   description: z.string().min(1).max(240).nullable(),
+  modules: z.array(z.string().min(1).max(255)).max(64).optional(),
 }).strict();
 
 export const workspaceCatalogSchema = z.object({
@@ -225,5 +226,83 @@ export async function resolveWorkspaceCatalog(
     return live;
   } catch {
     return readCachedWorkspaceCatalog(database, project.projectId);
+  }
+}
+
+const CODE_REF_PATTERN = /^(page|module):([a-z0-9][a-z0-9_-]{0,63})$/;
+const AGENT_CODE_READ_LIMIT = 32 * 1024;
+const AGENT_CODE_LIST_LIMIT = 100;
+
+function isWorkspaceAsleepError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /sandbox_not_running|sandbox_not_created|is not running|no such container|container .* not found/i.test(message);
+}
+
+/**
+ * Read-only code inspection scoped strictly to `pages/<slug>/` or `modules/<name>/`.
+ * Never starts a stopped sandbox; returns a polite `workspace_asleep` status instead.
+ */
+export async function inspectScopedWorkspaceCode(
+  project: ProjectSandboxIdentity,
+  input: { ref: string; file?: string },
+  io: {
+    listDirectory?: typeof listWorkspaceDirectory;
+    readFile?: typeof readWorkspaceFile;
+  } = {},
+) {
+  const match = CODE_REF_PATTERN.exec(input.ref.trim());
+  if (!match) throw new Error("invalid_code_ref: expected 'page:<slug>' or 'module:<name>'");
+  const rootDir = match[1] === "page" ? `pages/${match[2]}` : `modules/${match[2]}`;
+  const listDir = io.listDirectory ?? listWorkspaceDirectory;
+  const readOne = io.readFile ?? readWorkspaceFile;
+
+  try {
+    if (input.file !== undefined && input.file.trim() !== "") {
+      const relative = normalizeWorkspacePath(input.file.trim());
+      if (relative.split("/").some((part) => part === "node_modules" || part.startsWith("."))) {
+        throw new Error("invalid_code_file_path");
+      }
+      const loaded = await readOne(project, `${rootDir}/${relative}`, AGENT_CODE_READ_LIMIT);
+      let content: string;
+      try {
+        content = new TextDecoder("utf-8", { fatal: true }).decode(loaded.bytes);
+      } catch {
+        throw new Error("workspace_file_is_not_utf8");
+      }
+      return {
+        status: "ok" as const,
+        ref: input.ref,
+        file: relative,
+        size: loaded.size,
+        content,
+      };
+    }
+
+    const files: Array<{ path: string; size: number | null }> = [];
+    const queue: Array<{ dir: string; depth: number }> = [{ dir: rootDir, depth: 0 }];
+    while (queue.length && files.length < AGENT_CODE_LIST_LIMIT) {
+      const current = queue.shift()!;
+      const entries = await listDir(project, current.dir);
+      for (const entry of entries) {
+        if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
+        if (entry.kind === "directory") {
+          if (current.depth < 3) queue.push({ dir: entry.path, depth: current.depth + 1 });
+        } else if (entry.kind === "regular") {
+          files.push({ path: entry.path.slice(rootDir.length + 1), size: entry.size });
+          if (files.length >= AGENT_CODE_LIST_LIMIT) break;
+        }
+      }
+    }
+    files.sort((left, right) => left.path.localeCompare(right.path));
+    return { status: "ok" as const, ref: input.ref, files };
+  } catch (error) {
+    if (isWorkspaceAsleepError(error)) {
+      return {
+        status: "workspace_asleep" as const,
+        ref: input.ref,
+        message: "The project workspace sandbox is currently asleep, so source code cannot be inspected right now. Rely on the catalog descriptions and published results, or note what should be checked once the workspace is running.",
+      };
+    }
+    throw error;
   }
 }
