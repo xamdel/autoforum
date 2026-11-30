@@ -14,6 +14,27 @@ command -v npm >/dev/null 2>&1 || { echo "npm is required." >&2; exit 1; }
 command -v systemctl >/dev/null 2>&1 || { echo "systemd is required." >&2; exit 1; }
 command -v curl >/dev/null 2>&1 || { echo "curl is required." >&2; exit 1; }
 
+user_uid=$(id -u)
+user_name=$(id -un)
+user_runtime_dir=${XDG_RUNTIME_DIR:-/run/user/$user_uid}
+if [ ! -S "$user_runtime_dir/bus" ] && [ -S "/run/user/$user_uid/bus" ]; then
+  user_runtime_dir=/run/user/$user_uid
+fi
+if [ -S "$user_runtime_dir/bus" ]; then
+  XDG_RUNTIME_DIR=$user_runtime_dir
+  DBUS_SESSION_BUS_ADDRESS=unix:path=$user_runtime_dir/bus
+  export XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS
+fi
+
+if ! systemctl --user show-environment >/dev/null 2>&1; then
+  echo "The systemd user manager for $user_name is unavailable." >&2
+  echo "As root, run these one-time provisioning commands:" >&2
+  echo "  loginctl enable-linger $user_name" >&2
+  echo "  systemctl start user@$user_uid.service" >&2
+  echo "Then rerun this update as $user_name." >&2
+  exit 1
+fi
+
 if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
   echo "The Autoforum checkout has uncommitted tracked changes. Commit or stash them before updating." >&2
   exit 1
