@@ -39,40 +39,23 @@ test("the injected workspace catalog contains bounded architectural entries rath
   assert.doesNotMatch(readOnly, /Read relevant source/);
 });
 
-test("the Scribe has sandbox tools without treating the sandbox as host access", () => {
+test("the Scribe has sandbox boundaries and progressive-disclosure guides without treating the sandbox as host access", () => {
   const prompt = scribeSystemPrompt();
-  assert.match(prompt, /persistent `\/workspace`/);
-  assert.match(prompt, /run_workspace_command/);
-  assert.match(prompt, /only when the request calls for workspace work/);
+  assert.match(prompt, /Touch `\/workspace` and run sandbox commands only when the request calls for workspace work/);
   assert.match(prompt, /Drafting, rewriting, or summarizing is a writing task/);
   assert.match(prompt, /Tools are optional/);
   assert.match(prompt, /only when outside research is called for/);
-  assert.match(prompt, /normal development environment/);
-  assert.match(prompt, /one persistent, evolving project/);
-  assert.match(prompt, /pages\/<slug>\/.*modules\/<capability>\//s);
-  assert.match(prompt, /Fidelity over reuse/);
-  assert.match(prompt, /Never alter the agreed mechanism, procedure, variables, controls/);
-  assert.match(prompt, /named by function/);
-  assert.match(prompt, /controls\/confounds/);
-  assert.match(prompt, /wait for explicit approval/);
   assert.match(prompt, /`web_search`/);
   assert.match(prompt, /`read_web`/);
   assert.match(prompt, /Search summaries are leads, not evidence/);
   assert.match(prompt, /cached transiently and does not add it to the Library/);
   assert.match(prompt, /single identifiable work/);
   assert.match(prompt, /never a search page, results listing, or multi-record API response/);
-  assert.match(prompt, /prepares Pages on demand/);
   assert.match(prompt, /no host access/);
-  assert.match(prompt, /committed in Git/);
-  assert.match(prompt, /never.*visit a sandbox localhost address/i);
-  assert.match(prompt, /type="button"` with `onClick`/);
-  assert.match(prompt, /Browser storage is ephemeral/);
-  assert.match(prompt, /call `workspace_status`/);
-  assert.match(prompt, /pages\/<slug>\/server\.ts/);
-  assert.match(prompt, /\/api\/pages\/<slug>\/\*/);
-  assert.match(prompt, /never an array/);
-  assert.match(prompt, /expected output names as keys/);
-  assert.match(prompt, /generic file manifest/);
+  assert.match(prompt, /read_guide\("pages"\)/);
+  assert.match(prompt, /read_guide\("experiments"\)/);
+  assert.match(prompt, /read_guide\("results"\)/);
+  assert.match(prompt, /read_guide\("services"\)/);
 });
 
 test("a member Scribe is a private research assistant without workspace authority", () => {
@@ -88,25 +71,23 @@ test("a member Scribe is a private research assistant without workspace authorit
   assert.doesNotMatch(prompt, /draft_objective/);
 });
 
-test("Scribe project context renders role authority, active agents, subforums, and objective status", () => {
+test("Scribe project context renders active agents, subforums, and objective status", () => {
   const ownerEmpty = renderScribeProjectContext({
-    userRole: "owner",
+    isOwner: true,
     objectives: [],
     agents: [{ handle: "holmes", summary: "Careful evidential reasoning." }],
     subforums: [{ name: "General", description: "Main discussion" }],
   });
-  assert.match(ownerEmpty, /Project Owner/);
   assert.match(ownerEmpty, /@holmes — Careful evidential reasoning\./);
   assert.match(ownerEmpty, /General \(Main discussion\)/);
   assert.match(ownerEmpty, /draft_objective/);
 
   const editorWithObjectives = renderScribeProjectContext({
-    userRole: "workspace_editor",
+    isOwner: false,
     objectives: [{ localId: 4, label: "Low-poly props", body: "Find the cheapest repeatable prop pipeline." }],
     agents: [],
     subforums: [{ name: "General", description: "" }],
   });
-  assert.match(editorWithObjectives, /Workspace Editor/);
   assert.match(editorWithObjectives, /\[\[objective:4\]\] \*\*Low-poly props\*\*/);
   assert.doesNotMatch(editorWithObjectives, /draft_objective/);
 });
@@ -142,6 +123,12 @@ test("live Scribe activity describes tool calls without exposing file contents o
     toolName: "draft_objective",
     input: { body: "Find cheap props." },
   }), "Drafting a research objective…");
+  assert.equal(describeScribeToolActivity({
+    phase: "start",
+    callId: "guide-1",
+    toolName: "read_guide",
+    input: { topic: "pages" },
+  }), "Reading the pages guide…");
 });
 
 test("startup releases Scribe conversations interrupted by the previous process", async () => {

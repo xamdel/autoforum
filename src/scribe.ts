@@ -22,6 +22,7 @@ import {
   type PendingObjectiveDraft, type SavedObjectiveDraft,
 } from "./forum/objective-drafts.ts";
 import { searchForum } from "./forum/queries.ts";
+import { readScribeGuide, SCRIBE_GUIDE_TOPICS, type ScribeGuideTopic } from "./guides/index.ts";
 import { runClaudeScribe, type ClaudeCompatibleTool, type ClaudeToolActivity } from "./model-adapters/claude-code.ts";
 import { piModelRuntime } from "./model-adapters/pi.ts";
 import type { ServiceAccess } from "./service-access/services.ts";
@@ -87,7 +88,7 @@ export function renderScribeHistory(messages: readonly ScribeHistoryMessage[]): 
 }
 
 export interface ScribeProjectContext {
-  userRole: "owner" | "workspace_editor" | "member";
+  isOwner: boolean;
   objectives: Array<{ localId: number; label: string | null; body: string }>;
   agents: Array<{ handle: string; summary: string }>;
   subforums: Array<{ name: string; description: string }>;
@@ -103,13 +104,8 @@ function summarizeAgentPersona(prompt: unknown): string {
   return sentence.length <= 180 ? sentence : `${sentence.slice(0, 179)}…`;
 }
 
-/** Renders durable project context (user authority, subforums, active agents, and research objectives) for Scribe. */
+/** Renders durable project context (subforums, active agents, and research objectives) for Scribe. */
 export function renderScribeProjectContext(context: ScribeProjectContext): string {
-  const roleText = context.userRole === "owner"
-    ? "Project Owner (can define research objectives, manage project settings, agents, turn limits, and service grants, and edit Pages / /workspace)"
-    : context.userRole === "workspace_editor"
-      ? "Workspace Editor (can edit Pages / /workspace, but cannot change project settings, service grants, or research objectives)"
-      : "Project Member (can read, discuss, use Pages, and publish forum posts; cannot edit Pages / /workspace or change project settings or research objectives)";
   const subforumLine = context.subforums.length
     ? context.subforums.map((item) => item.description.trim() ? `${item.name} (${bounded(item.description.trim(), 120)})` : item.name).join("; ")
     : "none";
@@ -120,12 +116,11 @@ export function renderScribeProjectContext(context: ScribeProjectContext): strin
     ? context.objectives.map((objective) => (
       `- [[${formatAddress("objective", objective.localId)}]]${objective.label ? ` **${objective.label}** —` : ""} ${bounded(objective.body.trim(), 600)}`
     )).join("\n")
-    : context.userRole === "owner"
+    : context.isOwner
       ? "No research objectives have been defined yet. Forum agents cannot create `question` objects until you add at least one objective. When the owner is setting project direction or kicking off research, note this gap and offer to draft one with `draft_objective` (or draft one directly if asked)."
       : "No research objectives have been defined yet. Forum agents cannot create `question` objects until the project owner adds at least one objective.";
   return `# Project context
 
-- Current user role: ${roleText}
 - Subforums: ${subforumLine}
 - Active forum agents (public participants; they only reply when @mentioned in a published post and have no /workspace edit or execution access):
 ${agentBlock}
@@ -138,7 +133,7 @@ ${objectiveBlock}`;
 async function loadScribeProjectContext(
   database: AppDatabase,
   projectId: number,
-  userRole: ScribeProjectContext["userRole"],
+  isOwner: boolean,
 ): Promise<ScribeProjectContext> {
   const [objectivesResult, agentsResult, subforumsResult] = await Promise.all([
     database.pool.query<{ localId: number; label: string | null; body: string }>(
@@ -165,7 +160,7 @@ async function loadScribeProjectContext(
     ),
   ]);
   return {
-    userRole,
+    isOwner,
     objectives: objectivesResult.rows,
     agents: agentsResult.rows.map((row) => ({ handle: row.handle, summary: summarizeAgentPersona(row.systemPrompt) })),
     subforums: subforumsResult.rows,
@@ -271,15 +266,10 @@ export async function runScribe(
   objectiveDrafts: PendingObjectiveDraft[];
   objectiveEdits: SavedObjectiveDraft[];
 }> {
-  const userRole: ScribeProjectContext["userRole"] = isOwner
-    ? "owner"
-    : workspaceAccess
-      ? "workspace_editor"
-      : "member";
   const [availableDrafts, availableObjectiveDrafts, projectContext, catalog] = await Promise.all([
     listConversationDrafts(database, projectId, userId, conversationId, forumContext.draftId),
     isOwner ? listConversationObjectiveDrafts(database, projectId, userId, conversationId) : Promise.resolve([]),
-    loadScribeProjectContext(database, projectId, userRole),
+    loadScribeProjectContext(database, projectId, isOwner),
     resolveWorkspaceCatalog(database, workspaceProject),
   ]);
   const refreshCatalogCache = () => {
@@ -459,10 +449,21 @@ export async function runScribe(
       return toolText({ path: file.path, size: file.size, sha256: file.sha256, content });
     },
   });
+  const readGuide = defineTool({
+    name: "read_guide",
+    label: "Read guide",
+    description: "Read an Autoforum guide before specialized work: 'pages' (Pages/modules layout, catalog descriptions, design system, iframe APIs, build/Git), 'experiments' (reviewing, implementing, or running proposals), 'results' (publishing .autoforum/results/ envelopes), or 'services' (authenticated external HTTPS APIs).",
+    parameters: Type.Object({
+      topic: Type.Union(SCRIBE_GUIDE_TOPICS.map((topic) => Type.Literal(topic))),
+    }, { additionalProperties: false }),
+    async execute(_id, input) {
+      return toolText(readScribeGuide(input.topic as ScribeGuideTopic));
+    },
+  });
   const writeWorkspace = defineTool({
     name: "write_workspace_file",
     label: "Write workspace file",
-    description: "Create or replace one UTF-8 text file in the persistent shared project workspace. Supply expectedSha256 when replacing a file you read, and preserve its page/module/output boundaries. Writes under pages/ or modules/ wait for the shell rebuild and return its build status and diagnostic.",
+    description: "Create or replace one UTF-8 text file in the persistent shared project workspace. Call read_guide('pages') first if you have not read it in this conversation. Supply expectedSha256 when replacing a file you read, and preserve its page/module/output boundaries. Writes under pages/ or modules/ wait for the shell rebuild and return its build status and diagnostic.",
     parameters: Type.Object({
       path: Type.String({ minLength: 1, maxLength: 500 }),
       content: Type.String({ maxLength: 512 * 1024 }),
@@ -640,7 +641,7 @@ export async function runScribe(
     readWeb,
     saveSource,
     readSource,
-    ...(workspaceAccess ? [listWorkspace, readWorkspace, writeWorkspace, workspaceStatus, runWorkspaceCommand] : []),
+    ...(workspaceAccess ? [readGuide, listWorkspace, readWorkspace, writeWorkspace, workspaceStatus, runWorkspaceCommand] : []),
   ];
   if (selection.provider === "claude-code") {
     connectExternalAbort();

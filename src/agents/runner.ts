@@ -412,7 +412,7 @@ async function executeTurn(
     const createThread = defineTool({
       name: "create_thread",
       label: "Create thread",
-      description: "Start a distinct discussion in the current subforum. Search first to avoid duplicates. The thread is published immediately and starts with one authorized agent turn.",
+      description: "Start a focused thread in the current subforum for a distinct question, substantial proposal, off-topic branch, or cross-thread synthesis. Search first to avoid duplicates. Published immediately with a self-contained opening post; link the returned [[thread:ID]] in your reply.",
       parameters: agentThreadTypeBox,
       async execute(_id, input) {
         countTool();

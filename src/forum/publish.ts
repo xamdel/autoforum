@@ -37,23 +37,23 @@ const questionObjectSchema = z.object({
   ...objectBase,
   kind: z.literal("question"),
   body: objectBodySchema,
-}).strict().describe("An addressable research question worth pursuing independently. Every question introduced in a reply must be the subject of at least one advances relation whose object is a project objective and whose body explains how answering the question aids that objective.");
+}).strict().describe("An open research question worth pursuing or tracking as a self-contained addressable record. Every new question must be the subject of an advances relation pointing to a project objective, with a body explaining how answering it helps that objective.");
 const claimObjectSchema = z.object({
   ...objectBase,
   kind: z.literal("claim"),
   body: objectBodySchema,
-}).strict().describe("An addressable assertion or hypothesis that may be supported, challenged, refined, or tested. Cite other records in body when useful.");
+}).strict().describe("A self-contained position, finding, or testable hypothesis that others can support, oppose, or test. Cite supporting records in body when useful.");
 const evidenceObjectSchema = z.object({
   ...objectBase,
   kind: z.literal("evidence"),
   body: objectBodySchema,
-}).strict().describe("An addressable observation, result, or synthesis that bears on a question or claim. Cite the supporting excerpts, sources, or results in body.");
+}).strict().describe("A self-contained observation, source-backed finding, or result interpretation bearing on a question or claim. Cite the relevant excerpts, sources, or results in body.");
 const proposalObjectSchema = z.object({
   ...objectBase,
   kind: z.literal("proposal"),
   body: objectBodySchema,
   expectedOutputs: expectedOutputsSchema.nullable().optional(),
-}).strict().describe("A concrete request for owner-reviewed Scribe implementation in the project sandbox that will publish addressable results. A large experiment may be one proposal when its stages answer one primary question and use the same experimental runner, configuration format, result format, and measurements. Name each substantial stage and explain its purpose, inputs, procedure, outputs, dependencies, and approximate run or paid-call count. Mark it as required now or possible follow-up work. Separate stages that ask different questions or judge success differently, even when they reuse code. State any choice the owner must make instead of leaving it as a vague example or optional detail. expectedOutputs names the exact result fields the experiment should produce.");
+}).strict().describe("Concrete software or experimental work to build and run—a new Page, an extension to an existing Page, or a runnable module workflow—that publishes structured results back to the forum. Name any cataloged Pages or modules to reuse or extend, state any open choices plainly, and use expectedOutputs to list the exact result fields to publish.");
 const relationEndpointSchema = z.string().max(100).regex(
   /^(?:new:[a-z][a-z0-9_-]{0,31}|(?:thread|post|source|excerpt|objective|question|claim|evidence|proposal|rel):[1-9]\d*|result:[1-9]\d*(?:#[a-z][a-z0-9_-]{0,63})?)$/,
   "Use a canonical address such as claim:42, or new:key for an item introduced by this reply.",
@@ -61,7 +61,7 @@ const relationEndpointSchema = z.string().max(100).regex(
 const relationObjectShape = {
   ...objectBase,
   body: z.string().trim().max(100_000).nullable().optional(),
-  relationType: z.enum(["supports", "opposes", "tests", "implements", "advances"]),
+  relationType: z.enum(["supports", "opposes", "tests", "advances"]),
   subjects: z.array(relationEndpointSchema).min(1).max(100),
   objects: z.array(relationEndpointSchema).min(1).max(100),
 };

@@ -22,7 +22,7 @@ const KINDS: Array<{ kind: ObjectKind; label: string; prefix: string; hint: stri
   { kind: "proposal", label: "Proposal", prefix: "p", hint: "A request to run a sandbox experiment or build a prototype that yields results", placeholder: "What should the Scribe build or run in the sandbox, and what results should it produce?" },
   { kind: "relation", label: "Relation", prefix: "r", hint: "How one record bears on another", placeholder: "Why (optional)" },
 ];
-const RELATIONS: RelationType[] = ["supports", "opposes", "tests", "implements", "advances"];
+const RELATIONS: RelationType[] = ["supports", "opposes", "tests", "advances"];
 const OUTPUT_KEY = /^[a-z][a-z0-9_-]{0,63}$/;
 
 const endpoints = (text: string) => [...new Set(text.split(/[\s,]+/).map((part) => part.replace(/^\[\[|\]\]$/g, "").trim()).filter(Boolean))];

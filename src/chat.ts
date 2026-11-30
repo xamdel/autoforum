@@ -102,6 +102,10 @@ export function describeScribeToolActivity(activity: ScribeToolActivity): string
       return "Reading your objective draft\u2026";
     case "edit_objective_draft":
       return "Revising your objective draft\u2026";
+    case "read_guide": {
+      const topic = clipped(input.topic, 40);
+      return topic ? `Reading the ${topic} guide…` : "Reading an Autoforum guide…";
+    }
     case "search_forum":
       return `Searching the forum${quoted(input.query) ? ` for ${quoted(input.query)}` : ""}…`;
     case "web_search":
