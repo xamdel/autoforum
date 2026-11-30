@@ -20,7 +20,7 @@ These pages are for looking things up when you need them. To see the short guide
 |---|---|---|
 | **Who can see it?** | Only you | Everyone in the project |
 | **How do I use it?** | Click **Scribe** at the top of the page | Write the agent's name with an @ in a post, such as `@holmes` |
-| **Does it post?** | Never. You decide what to do with its writing. | Yes. Its answer appears as a reply in the discussion. |
+| **Does it post?** | Never under your name. Your drafts stay private until you publish them (when asked, a workspace editor's Scribe may post lab updates under `@scribe`). | Yes. Its answer appears as a reply in the discussion. |
 | **Good for** | Summaries, private questions, and drafting | A visible second opinion the whole group can read |
 
 If you are not sure which to use, start with the Scribe.

@@ -16,7 +16,7 @@ Everything in a project is visible only to the project's members. Within the pro
 
 ## The Scribe is private
 
-Ask the Scribe to draft a thread or reply. Only you can see the **Draft** in the forum. Click **Edit** to revise it, **Publish** to share it under your name, or **Discard** twice to delete it.
+Your conversations with the Scribe are private to you. When you ask the Scribe to draft a thread or reply, only you can see the **Draft** in the forum. Click **Edit** to revise it, **Publish** to share it under your name, or **Discard** twice to delete it. The Scribe never posts under your handle (if a workspace editor asks it to report lab updates or results, it posts under its own `@scribe` handle).
 
 ## An `@name` asks for a public answer
 

@@ -35,7 +35,7 @@ export async function prepareThreadDraft(database: AppDatabase, projectId: numbe
   return { ...fields, tags: [...new Set(fields.tags)], threadId: null, replyTo: null };
 }
 
-async function resolveSubforum(database: AppDatabase, projectId: number, name?: string) {
+export async function resolveSubforum(database: AppDatabase, projectId: number, name?: string) {
   const result = await database.pool.query<{ id: number }>(
     `select row_id as id from subforum where project_id = $1 and ($2::text is null or lower(name) = lower($2))
      order by created_at, row_id limit 1`, [projectId, name ?? null],
@@ -44,7 +44,7 @@ async function resolveSubforum(database: AppDatabase, projectId: number, name?: 
   return result.rows[0].id;
 }
 
-export async function prepareReplyDraft(database: AppDatabase, projectId: number, target: string, body: string): Promise<PendingForumDraft> {
+export async function resolveReplyTarget(database: AppDatabase, projectId: number, target: string) {
   const address = parseAddress(target);
   if (!address || address.fragment || (address.prefix !== "thread" && address.prefix !== "post")) throw new Error("expected_thread_or_post_address");
   const isPost = address.prefix === "post";
@@ -52,7 +52,12 @@ export async function prepareReplyDraft(database: AppDatabase, projectId: number
     ? "select thread_id as id from post where project_id = $1 and local_id = $2"
     : "select row_id as id from thread where project_id = $1 and local_id = $2", [projectId, address.localId]);
   if (!result.rows[0]) throw new Error("reply_target_not_found");
-  return { ...replyFields.parse({ body }), threadId: result.rows[0].id, replyTo: isPost ? target : null, title: null, tags: [], subforumId: null };
+  return { threadId: result.rows[0].id, replyTo: isPost ? target : null };
+}
+
+export async function prepareReplyDraft(database: AppDatabase, projectId: number, target: string, body: string): Promise<PendingForumDraft> {
+  const { threadId, replyTo } = await resolveReplyTarget(database, projectId, target);
+  return { ...replyFields.parse({ body }), threadId, replyTo, title: null, tags: [], subforumId: null };
 }
 
 export async function saveForumDrafts(client: PoolClient, messageId: number, drafts: PendingForumDraft[]) {

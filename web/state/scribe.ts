@@ -196,5 +196,6 @@ export async function sendToScribe(
     invalidate(keys.sandbox(projectId));
     invalidate(keys.serviceAccess(projectId));
     invalidate(keys.threadsPrefix(projectId));
+    invalidate(keys.turns(projectId));
   });
 }

@@ -1,15 +1,7 @@
 import { readFileSync } from "node:fs";
 
-export const SCRIBE_GUIDE_TOPICS = ["pages", "experiments", "results", "services"] as const;
-export type ScribeGuideTopic = (typeof SCRIBE_GUIDE_TOPICS)[number];
+const WORKSPACE_GUIDE_URL = new URL("./workspace.md", import.meta.url);
 
-const GUIDE_URLS: Record<ScribeGuideTopic, URL> = {
-  pages: new URL("./pages.md", import.meta.url),
-  experiments: new URL("./experiments.md", import.meta.url),
-  results: new URL("./results.md", import.meta.url),
-  services: new URL("./services.md", import.meta.url),
-};
-
-export function readScribeGuide(topic: ScribeGuideTopic): string {
-  return readFileSync(GUIDE_URLS[topic], "utf8").trim();
+export function readWorkspaceGuide(): string {
+  return readFileSync(WORKSPACE_GUIDE_URL, "utf8").trim();
 }

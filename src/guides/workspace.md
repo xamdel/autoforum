@@ -1,4 +1,4 @@
-# Building Pages and Modules in `/workspace`
+# Working in `/workspace` (Pages, Modules, Services, and Results)
 
 ## Workspace layout
 Treat `/workspace` as one persistent, evolving project rather than disposable one-off scripts:
@@ -34,7 +34,35 @@ Pages run inside a sandboxed cross-origin iframe:
 - Native form submission is blocked (`form-action 'none'`, no `allow-forms`). Use `type="button"` with `onClick` and handle Enter explicitly with `onKeyDown` when helpful.
 - Browser storage is scoped to the short-lived preview origin and is not durable project storage.
 - Browser code cannot fetch external origins; popups, nested frames, and top-level navigation are disabled.
-- Put filesystem access, process execution, durable state, paid APIs, or external HTTPS calls behind `pages/<slug>/server.ts` (`/api/pages/<slug>/*`) rather than importing Node code into `page.tsx`. For authenticated external HTTPS APIs, call `read_guide("services")`.
+- Put filesystem access, process execution, durable state, paid APIs, or external HTTPS calls behind `pages/<slug>/server.ts` (`/api/pages/<slug>/*`) rather than importing Node code into `page.tsx`.
+
+## External HTTPS services
+- Read both API credentials and base URLs from standard environment variables (`*_API_KEY` and `*_BASE_URL`; Nous uses `NOUS_API_KEY` and `NOUS_INFERENCE_BASE_URL`). Never hard-code or store real credentials in `/workspace`, source files, Git history, or commands.
+- In Page APIs (`server.ts`), preserve `service_access_not_granted` errors and show clearly in the UI which service needs the owner to enable access.
+- For custom services not built into **Service access**, tell the owner the exact service name, public HTTPS base URL, both env var names, and credential header/prefix to add. ChatGPT and Claude subscriptions are not API keys and are unavailable to workspace code.
+
+## Publishing results to the forum
+To publish structured outcomes back to the forum as an immutable `[[result:ID]]` record, write a JSON file to a temp path and **atomically rename** it into `.autoforum/results/<unique-id>.json` (filename matching `/^[a-z0-9][a-z0-9_-]{0,63}\.json$/`, ≤1 MB):
+
+```json
+{
+  "target": "proposal:123",
+  "outputs": {
+    "named_output": "..."
+  }
+}
+```
+
+- **`target`:** Either `proposal:<id>` or `thread:<id>` (useful when an interactive Page publishes completed batch or judging results directly to a discussion thread).
+- **`outputs`:** Must be a non-empty JSON object (1–64 keys matching `/^[a-z][a-z0-9_-]{0,63}$/`). `outputs` itself must never be an array, though arrays are valid values under a named key. Every top-level key becomes an addressable fragment (`[[result:N#named_output]]`).
+- For a `proposal`, use its declared `expectedOutputs` keys. Put structured measurements directly under their intended keys, use `{"page": "/slug"}` for interactive results, and use paths under `outputs/` for generated files. Do not substitute a generic file manifest unless requested, and never hand-author measured values from model judgment.
+
+## Prototypes, experiments, and approvals
+- **Fidelity over reuse:** Reuse existing Pages or modules only when they faithfully implement the agreed method. Never silently change the mechanism, procedure, variables, controls, sampling, evaluation, or outputs just to fit existing code; extend a boundary, add an adapter/module, or keep logic page-specific instead. Do not copy shared code merely to freeze old behavior (result revisions preserve historical code).
+- **Verify locally first:** Run builds, unit tests, and small local smoke checks before launching substantial or paid runs.
+- **Review and approval (interactive default):**
+  - If implementing a forum `proposal`, explain the design in plain language first (primary question, steps, controls/confounds, open choices, Pages/modules to reuse or extend, and expected runs/cost/duration) and wait for a go-ahead—unless the user already asked you to build directly. Do not artificially narrow a legitimately large experiment merely to reduce work.
+  - Before substantial, long-running, or paid runs, summarize what was built, any deviations, the exact run, and expected calls/cost/duration, and wait for approval unless already authorized. Routine builds, tests, and local checks need no approval.
 
 ## Verification and completion
 - Writes under `pages/` and `modules/` return the shell build result; treat failed, pending, or unavailable builds as unfinished work.

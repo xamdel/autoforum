@@ -52,10 +52,7 @@ test("the Scribe has sandbox boundaries and progressive-disclosure guides withou
   assert.match(prompt, /single identifiable work/);
   assert.match(prompt, /never a search page, results listing, or multi-record API response/);
   assert.match(prompt, /no host access/);
-  assert.match(prompt, /read_guide\("pages"\)/);
-  assert.match(prompt, /read_guide\("experiments"\)/);
-  assert.match(prompt, /read_guide\("results"\)/);
-  assert.match(prompt, /read_guide\("services"\)/);
+  assert.match(prompt, /read_workspace_guide/);
 });
 
 test("a member Scribe is a private research assistant without workspace authority", () => {
@@ -126,9 +123,21 @@ test("live Scribe activity describes tool calls without exposing file contents o
   assert.equal(describeScribeToolActivity({
     phase: "start",
     callId: "guide-1",
-    toolName: "read_guide",
-    input: { topic: "pages" },
-  }), "Reading the pages guide…");
+    toolName: "read_workspace_guide",
+    input: {},
+  }), "Reading the workspace guide…");
+  assert.equal(describeScribeToolActivity({
+    phase: "start",
+    callId: "post-1",
+    toolName: "post_as_scribe",
+    input: { target: "thread:12", body: "Published [[result:44]]." },
+  }), "Posting a reply as @scribe…");
+  assert.equal(describeScribeToolActivity({
+    phase: "start",
+    callId: "thread-1",
+    toolName: "create_thread_as_scribe",
+    input: { title: "Results summary", body: "Summary" },
+  }), "Creating a thread as @scribe…");
 });
 
 test("startup releases Scribe conversations interrupted by the previous process", async () => {

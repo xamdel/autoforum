@@ -141,7 +141,7 @@ export function createApp(dependencies: AppDependencies) {
     app.route("/api/model-access/claude-code", createClaudeCodeRoutes(dependencies.database));
     app.route("/api/model-access/models", createModelCatalogRoutes(dependencies.database));
     app.route("/api/model-access/api-keys", createModelApiKeyRoutes(dependencies.database));
-    if (dependencies.agentLog) app.route("/api", createChatRoutes(dependencies.database, dependencies.agentLog, dependencies.serviceAccess, preparePages));
+    if (dependencies.agentLog) app.route("/api", createChatRoutes(dependencies.database, dependencies.agentLog, dependencies.serviceAccess, preparePages, dependencies.enqueueAgentTurns));
     app.route("/mcp", createMcpRoutes(dependencies.database, dependencies.enqueueAgentTurns));
   }
 

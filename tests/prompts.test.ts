@@ -8,7 +8,7 @@ import {
   DEFAULT_AGENTS,
   webSearchPrompt,
 } from "../src/prompts.ts";
-import { readScribeGuide, SCRIBE_GUIDE_TOPICS } from "../src/guides/index.ts";
+import { readWorkspaceGuide } from "../src/guides/index.ts";
 
 test("the default roster has distinct valid handles and restrained personas", () => {
   assert.equal(DEFAULT_AGENTS.length, 6);
@@ -58,7 +58,7 @@ test("forum agent contract focuses on forum work, Pages/modules, and excludes pr
   assert.doesNotMatch(prompt, /draft_thread|draft_objective/);
 });
 
-test("Scribe base prompts stay focused and delegate specialized workspace details to read_guide", () => {
+test("Scribe base prompts stay focused and delegate workspace details to read_workspace_guide", () => {
   const ownerPrompt = buildScribeSystemPrompt({ isOwner: true });
   assert.match(ownerPrompt, /private research partner and lab operator/);
   assert.match(ownerPrompt, /## Autoforum and your role/);
@@ -66,53 +66,49 @@ test("Scribe base prompts stay focused and delegate specialized workspace detail
   assert.match(ownerPrompt, /Never invent unconfirmed specifications/);
   assert.match(ownerPrompt, /Include `@handle` mentions for the specific active forum agents/);
   assert.match(ownerPrompt, /draft_objective/);
-  for (const topic of SCRIBE_GUIDE_TOPICS) {
-    assert.match(ownerPrompt, new RegExp(`read_guide\\("${topic}"\\)`));
-  }
-  // Detailed Page/design-system/result contracts live in on-demand guides, not every chat turn.
+  assert.match(ownerPrompt, /post_as_scribe/);
+  assert.match(ownerPrompt, /create_thread_as_scribe/);
+  assert.match(ownerPrompt, /read_workspace_guide/);
+  // Detailed Page/design-system/result contracts live in the on-demand workspace guide, not every chat turn.
   assert.doesNotMatch(ownerPrompt, /design-system\.css/);
   assert.doesNotMatch(ownerPrompt, /form-action 'none'/);
 
   const editorPrompt = buildScribeSystemPrompt({ isOwner: false });
   assert.doesNotMatch(editorPrompt, /draft_objective/);
-  assert.match(editorPrompt, /read_guide\("pages"\)/);
+  assert.match(editorPrompt, /post_as_scribe/);
+  assert.match(editorPrompt, /read_workspace_guide/);
+
+  const noScribeAgentPrompt = buildScribeSystemPrompt({ isOwner: true, canPostAsScribe: false });
+  assert.doesNotMatch(noScribeAgentPrompt, /post_as_scribe|create_thread_as_scribe/);
 
   const memberPrompt = buildMemberScribeSystemPrompt();
   assert.match(memberPrompt, /private chat with one project member/);
   assert.match(memberPrompt, /Never invent unconfirmed specifications/);
   assert.doesNotMatch(memberPrompt, /draft_objective/);
-  assert.doesNotMatch(memberPrompt, /read_guide|\/workspace|\.autoforum\/results/);
+  assert.doesNotMatch(memberPrompt, /post_as_scribe|create_thread_as_scribe/);
+  assert.doesNotMatch(memberPrompt, /read_workspace_guide|\/workspace|\.autoforum\/results/);
 
   assert.match(webSearchPrompt("bounded inquiry", 4), /bounded inquiry/);
   assert.match(webSearchPrompt("bounded inquiry", 4), /up to 4/);
 });
 
-test("host-side Scribe guides load cleanly and preserve workspace, experiment, result, and service contracts", () => {
-  const pages = readScribeGuide("pages");
-  assert.match(pages, /pages\/<slug>\//);
-  assert.match(pages, /modules\/<capability>\//);
-  assert.match(pages, /Catalog descriptions/);
-  assert.match(pages, /\/opt\/autoforum-workspace-shell\/design-system\.css/);
-  assert.match(pages, /pages\/README\.md/);
-  assert.match(pages, /form-action 'none'/);
-  assert.match(pages, /type="button"` with `onClick`/);
-  assert.match(pages, /pages\/<slug>\/server\.ts/);
-  assert.match(pages, /\/api\/pages\/<slug>\/\*/);
-  assert.match(pages, /workspace_status/);
-  assert.match(pages, /committed cleanly in Git/);
-
-  const experiments = readScribeGuide("experiments");
-  assert.match(experiments, /Fidelity over reuse/);
-  assert.match(experiments, /Approval policy/);
-  assert.match(experiments, /Do not narrow a legitimately large experiment/);
-
-  const results = readScribeGuide("results");
-  assert.match(results, /\.autoforum\/results\/<unique-id>\.json/);
-  assert.match(results, /proposal:<id>.*thread:<id>/);
-  assert.match(results, /non-empty JSON object/);
-  assert.match(results, /never.*be an array/i);
-
-  const services = readScribeGuide("services");
-  assert.match(services, /service_access_not_granted/);
-  assert.match(services, /Never write a real credential/);
+test("the unified host-side workspace guide loads cleanly and preserves all workspace contracts", () => {
+  const guide = readWorkspaceGuide();
+  assert.match(guide, /pages\/<slug>\//);
+  assert.match(guide, /modules\/<capability>\//);
+  assert.match(guide, /Catalog descriptions/);
+  assert.match(guide, /\/opt\/autoforum-workspace-shell\/design-system\.css/);
+  assert.match(guide, /pages\/README\.md/);
+  assert.match(guide, /form-action 'none'/);
+  assert.match(guide, /type="button"` with `onClick`/);
+  assert.match(guide, /pages\/<slug>\/server\.ts/);
+  assert.match(guide, /\/api\/pages\/<slug>\/\*/);
+  assert.match(guide, /service_access_not_granted/);
+  assert.match(guide, /Never hard-code or store real credentials/);
+  assert.match(guide, /\.autoforum\/results\/<unique-id>\.json/);
+  assert.match(guide, /proposal:<id>.*thread:<id>/);
+  assert.match(guide, /non-empty JSON object/);
+  assert.match(guide, /Fidelity over reuse/);
+  assert.match(guide, /workspace_status/);
+  assert.match(guide, /committed cleanly in Git/);
 });

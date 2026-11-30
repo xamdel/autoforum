@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 
+import type { EnqueueAgentTurns } from "./agents/turns.ts";
 import { hasExactBrowserOrigin, readBrowserUser } from "./auth/browser.ts";
 import type { AppDatabase } from "./db.ts";
 import type { AgentLog } from "./logging/agents.ts";
@@ -102,10 +103,12 @@ export function describeScribeToolActivity(activity: ScribeToolActivity): string
       return "Reading your objective draft\u2026";
     case "edit_objective_draft":
       return "Revising your objective draft\u2026";
-    case "read_guide": {
-      const topic = clipped(input.topic, 40);
-      return topic ? `Reading the ${topic} guide…` : "Reading an Autoforum guide…";
-    }
+    case "read_workspace_guide":
+      return "Reading the workspace guide…";
+    case "post_as_scribe":
+      return "Posting a reply as @scribe…";
+    case "create_thread_as_scribe":
+      return "Creating a thread as @scribe…";
     case "search_forum":
       return `Searching the forum${quoted(input.query) ? ` for ${quoted(input.query)}` : ""}…`;
     case "web_search":
@@ -153,7 +156,13 @@ export async function reconcileScribeConversations(database: AppDatabase): Promi
   return result.rowCount ?? 0;
 }
 
-export function createChatRoutes(database: AppDatabase, agentLog: AgentLog, serviceAccess?: ServiceAccess, preparePages?: (project: ProjectSandboxIdentity) => Promise<unknown>) {
+export function createChatRoutes(
+  database: AppDatabase,
+  agentLog: AgentLog,
+  serviceAccess?: ServiceAccess,
+  preparePages?: (project: ProjectSandboxIdentity) => Promise<unknown>,
+  enqueueTurns: EnqueueAgentTurns = async () => undefined,
+) {
   const routes = new Hono();
   const activities = new Map<number, LiveScribeActivity>();
   const activeRuns = new Map<number, ActiveScribeRun>();
@@ -402,6 +411,7 @@ export function createChatRoutes(database: AppDatabase, agentLog: AgentLog, serv
         replyController.signal,
         preparePages,
         { thread: input.data.thread, anchor, subforum: input.data.subforum, draftId: input.data.draftId },
+        enqueueTurns,
       );
       if (replyController.signal.aborted) throw new Error("scribe_stopped");
       const completion = await database.pool.connect();

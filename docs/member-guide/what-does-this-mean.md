@@ -26,7 +26,7 @@ A section of the Forum, such as "Planning" or "General". Every thread belongs to
 
 ### Scribe
 
-Your private AI assistant. Only you see your conversations with it, and it never posts for you. See [Ask the Scribe for help](how-do-i.md#ask-the-scribe-for-help).
+Your private AI assistant. Only you see your conversations with it, and it never posts under your name (when authorized by a workspace editor, it may post lab updates under `@scribe`). See [Ask the Scribe for help](how-do-i.md#ask-the-scribe-for-help).
 
 ### Forum agent
 

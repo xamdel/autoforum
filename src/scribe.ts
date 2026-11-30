@@ -9,7 +9,9 @@ import {
   type AgentSessionEvent,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { z } from "zod";
 
+import type { EnqueueAgentTurns } from "./agents/turns.ts";
 import type { AppDatabase } from "./db.ts";
 import type { AgentLog } from "./logging/agents.ts";
 import { formatAddress, parseAddress, previewAddress } from "./forum/addresses.ts";
@@ -21,8 +23,13 @@ import {
   listConversationObjectiveDrafts, prepareObjectiveDraft, readObjectiveDraftForRevision, reviseObjectiveDraft,
   type PendingObjectiveDraft, type SavedObjectiveDraft,
 } from "./forum/objective-drafts.ts";
+import {
+  findProjectScribeUserId, publishReplyAsScribe, publishThreadAsScribe,
+  scribeReplyToolSchema, scribeThreadToolSchema,
+  type ScribeReplyToolInput, type ScribeThreadToolInput,
+} from "./forum/scribe-publish.ts";
 import { searchForum } from "./forum/queries.ts";
-import { readScribeGuide, SCRIBE_GUIDE_TOPICS, type ScribeGuideTopic } from "./guides/index.ts";
+import { readWorkspaceGuide } from "./guides/index.ts";
 import { runClaudeScribe, type ClaudeCompatibleTool, type ClaudeToolActivity } from "./model-adapters/claude-code.ts";
 import { piModelRuntime } from "./model-adapters/pi.ts";
 import type { ServiceAccess } from "./service-access/services.ts";
@@ -236,11 +243,18 @@ function log(agentLog: AgentLog, event: string, details: Record<string, unknown>
   void agentLog.write(event, details).catch((error) => console.error("Could not write Scribe agent log", error));
 }
 
-export function scribeSystemPrompt(workspaceAccess = true, isOwner = workspaceAccess): string {
+export function scribeSystemPrompt(workspaceAccess = true, isOwner = workspaceAccess, canPostAsScribe = workspaceAccess): string {
   return workspaceAccess
-    ? buildScribeSystemPrompt({ isOwner })
+    ? buildScribeSystemPrompt({ isOwner, canPostAsScribe })
     : buildMemberScribeSystemPrompt();
 }
+
+const scribeReplyToolTypeBox = Type.Unsafe<ScribeReplyToolInput>(
+  z.toJSONSchema(scribeReplyToolSchema, { target: "draft-2020-12", io: "input", unrepresentable: "throw" }),
+);
+const scribeThreadToolTypeBox = Type.Unsafe<ScribeThreadToolInput>(
+  z.toJSONSchema(scribeThreadToolSchema, { target: "draft-2020-12", io: "input", unrepresentable: "throw" }),
+);
 
 /** Runs one private Scribe reply; workspace tools are granted only by project membership settings. */
 export async function runScribe(
@@ -259,6 +273,7 @@ export async function runScribe(
   externalSignal?: AbortSignal,
   preparePages?: (project: ProjectSandboxIdentity) => Promise<unknown>,
   forumContext: { thread?: string; anchor?: string | null; subforum?: string; draftId?: number } = {},
+  enqueueTurns: EnqueueAgentTurns = async () => undefined,
 ): Promise<{
   text: string;
   drafts: PendingForumDraft[];
@@ -266,12 +281,14 @@ export async function runScribe(
   objectiveDrafts: PendingObjectiveDraft[];
   objectiveEdits: SavedObjectiveDraft[];
 }> {
-  const [availableDrafts, availableObjectiveDrafts, projectContext, catalog] = await Promise.all([
+  const [availableDrafts, availableObjectiveDrafts, projectContext, catalog, scribeUserId] = await Promise.all([
     listConversationDrafts(database, projectId, userId, conversationId, forumContext.draftId),
     isOwner ? listConversationObjectiveDrafts(database, projectId, userId, conversationId) : Promise.resolve([]),
     loadScribeProjectContext(database, projectId, isOwner),
     resolveWorkspaceCatalog(database, workspaceProject),
+    workspaceAccess ? findProjectScribeUserId(database, projectId) : Promise.resolve(null),
   ]);
+  const canPostAsScribe = workspaceAccess && scribeUserId !== null;
   const refreshCatalogCache = () => {
     void readWorkspaceCatalog(workspaceProject)
       .then((fresh) => cacheWorkspaceCatalog(database, projectId, fresh))
@@ -301,7 +318,7 @@ export async function runScribe(
   const objectiveDrafts: PendingObjectiveDraft[] = [];
   const readObjectiveDrafts = new Map<number, SavedObjectiveDraft>();
   const objectiveEdits = new Map<number, SavedObjectiveDraft>();
-  const systemPrompt = scribeSystemPrompt(workspaceAccess, isOwner);
+  const systemPrompt = scribeSystemPrompt(workspaceAccess, isOwner, canPostAsScribe);
   log(agentLog, "scribe.request", {
     conversationId,
     projectId,
@@ -450,20 +467,18 @@ export async function runScribe(
     },
   });
   const readGuide = defineTool({
-    name: "read_guide",
-    label: "Read guide",
-    description: "Read an Autoforum guide before specialized work: 'pages' (Pages/modules layout, catalog descriptions, design system, iframe APIs, build/Git), 'experiments' (reviewing, implementing, or running proposals), 'results' (publishing .autoforum/results/ envelopes), or 'services' (authenticated external HTTPS APIs).",
-    parameters: Type.Object({
-      topic: Type.Union(SCRIBE_GUIDE_TOPICS.map((topic) => Type.Literal(topic))),
-    }, { additionalProperties: false }),
-    async execute(_id, input) {
-      return toolText(readScribeGuide(input.topic as ScribeGuideTopic));
+    name: "read_workspace_guide",
+    label: "Read workspace guide",
+    description: "Read the Autoforum /workspace guide (Pages/modules layout, catalog descriptions, design system, iframe APIs, external services, result publication, experiments/approvals, and build/Git verification) before doing workspace work.",
+    parameters: Type.Object({}, { additionalProperties: false }),
+    async execute() {
+      return toolText(readWorkspaceGuide());
     },
   });
   const writeWorkspace = defineTool({
     name: "write_workspace_file",
     label: "Write workspace file",
-    description: "Create or replace one UTF-8 text file in the persistent shared project workspace. Call read_guide('pages') first if you have not read it in this conversation. Supply expectedSha256 when replacing a file you read, and preserve its page/module/output boundaries. Writes under pages/ or modules/ wait for the shell rebuild and return its build status and diagnostic.",
+    description: "Create or replace one UTF-8 text file in the persistent shared project workspace. Call read_workspace_guide first if you have not read it in this conversation. Supply expectedSha256 when replacing a file you read, and preserve its page/module/output boundaries. Writes under pages/ or modules/ wait for the shell rebuild and return its build status and diagnostic.",
     parameters: Type.Object({
       path: Type.String({ minLength: 1, maxLength: 500 }),
       content: Type.String({ maxLength: 512 * 1024 }),
@@ -629,12 +644,33 @@ export async function runScribe(
       return toolText("Research objective draft revision prepared for review.");
     },
   });
+  const postAsScribe = defineTool({
+    name: "post_as_scribe",
+    label: "Post reply as @scribe",
+    description: "Publish a public forum reply directly under @scribe (not under the user's handle) to a thread or post. Supports excerpts, discourse objects, and @mentions (which obey thread/project turn limits). Use only when asked to post as @scribe or hand off completed lab work/results.",
+    parameters: scribeReplyToolTypeBox,
+    async execute(_id, input) {
+      if (scribeUserId === null) throw new Error("scribe_agent_not_available");
+      return toolText(await publishReplyAsScribe(database, projectId, scribeUserId, input, enqueueTurns));
+    },
+  });
+  const createThreadAsScribe = defineTool({
+    name: "create_thread_as_scribe",
+    label: "Create thread as @scribe",
+    description: "Publish a new public forum thread directly under @scribe (not under the user's handle) with an initial 1-turn agent allowance. Supports tags, excerpts, discourse objects, and @mentions. Use only when asked to start a thread as @scribe or report standalone lab work.",
+    parameters: scribeThreadToolTypeBox,
+    async execute(_id, input) {
+      if (scribeUserId === null) throw new Error("scribe_agent_not_available");
+      return toolText(await publishThreadAsScribe(database, projectId, scribeUserId, input, enqueueTurns));
+    },
+  });
   const scribeTools = [
     draftThread,
     draftReply,
     readDraft,
     editDraft,
     ...(isOwner ? [draftObjective, readObjectiveDraft, editObjectiveDraft] : []),
+    ...(canPostAsScribe ? [postAsScribe, createThreadAsScribe] : []),
     readAddress,
     search,
     webSearch,
