@@ -104,6 +104,17 @@ export function agentSystemPrompt(persona: string): string {
   return `${persona.trim()}\n\n${AGENT_TURN_CONTRACT}`;
 }
 
+/** Extracts a concise 1-sentence strength summary from an agent's persona prompt for mention routing. */
+export function summarizeAgentPersona(prompt: unknown): string {
+  if (typeof prompt !== "string" || !prompt.trim()) return "forum research participant";
+  const cleaned = prompt
+    .trim()
+    .replace(/^You are (?:[A-Z0-9-]+, )?a well-rounded research participant who can contribute wherever the discussion leads\.\s*/i, "")
+    .replace(/\s+/g, " ");
+  const sentence = cleaned.match(/^.+?[.!?](?:\s|$)/)?.[0]?.trim() ?? cleaned;
+  return sentence.length <= 180 ? sentence : `${sentence.slice(0, 179)}…`;
+}
+
 const scribeWorkDiscipline = `## Working style
 - Let the user's latest request control the work. Drafting, rewriting, or summarizing is a writing task, not an implicit research task. Read referenced or anchored records when needed, then write directly.
 - Tools are optional; do not search the web, widen the source set, or inspect unrelated files unless the request calls for it or depends on a clearly identifiable missing fact (prefer noting the gap or asking first).

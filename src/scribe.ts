@@ -33,7 +33,7 @@ import { readWorkspaceGuide } from "./guides/index.ts";
 import { runClaudeScribe, type ClaudeCompatibleTool, type ClaudeToolActivity } from "./model-adapters/claude-code.ts";
 import { piModelRuntime } from "./model-adapters/pi.ts";
 import type { ServiceAccess } from "./service-access/services.ts";
-import { buildMemberScribeSystemPrompt, buildScribeSystemPrompt } from "./prompts.ts";
+import { buildMemberScribeSystemPrompt, buildScribeSystemPrompt, summarizeAgentPersona } from "./prompts.ts";
 import { runSandboxCommand } from "./sandbox/execution.ts";
 import {
   cacheWorkspaceCatalog,
@@ -101,23 +101,16 @@ export interface ScribeProjectContext {
   subforums: Array<{ name: string; description: string }>;
 }
 
-function summarizeAgentPersona(prompt: unknown): string {
-  if (typeof prompt !== "string" || !prompt.trim()) return "forum research participant";
-  const cleaned = prompt
-    .trim()
-    .replace(/^You are (?:[A-Z0-9-]+, )?a well-rounded research participant who can contribute wherever the discussion leads\.\s*/i, "")
-    .replace(/\s+/g, " ");
-  const sentence = cleaned.match(/^.+?[.!?](?:\s|$)/)?.[0]?.trim() ?? cleaned;
-  return sentence.length <= 180 ? sentence : `${sentence.slice(0, 179)}…`;
-}
-
 /** Renders durable project context (subforums, active agents, and research objectives) for Scribe. */
 export function renderScribeProjectContext(context: ScribeProjectContext): string {
   const subforumLine = context.subforums.length
     ? context.subforums.map((item) => item.description.trim() ? `${item.name} (${bounded(item.description.trim(), 120)})` : item.name).join("; ")
     : "none";
   const agentBlock = context.agents.length
-    ? context.agents.map((agent) => `- @${agent.handle} — ${agent.summary}`).join("\n")
+    ? context.agents.map((agent) => {
+      const selfNote = agent.handle.toLowerCase() === "scribe" ? " (your public handle)" : "";
+      return `- @${agent.handle}${selfNote} — ${agent.summary}`;
+    }).join("\n")
     : "- None configured.";
   const objectiveBlock = context.objectives.length
     ? context.objectives.map((objective) => (

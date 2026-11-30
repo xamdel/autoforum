@@ -3,6 +3,7 @@ import type { PoolClient } from "pg";
 import type { AppDatabase } from "../db.ts";
 import { formatAddress, previewAddress, type AddressPrefix } from "../forum/addresses.ts";
 import { deriveResultCodeRefs } from "../forum/results.ts";
+import { summarizeAgentPersona } from "../prompts.ts";
 import type { WorkspaceCatalog } from "../sandbox/filesystem.ts";
 
 const POST_SELECTION_BUDGET = 32_000;
@@ -249,8 +250,8 @@ export async function buildAgentContext(
         order by p.local_id`,
       [projectId, thread.threadId],
     );
-    const agentResult = await client.query<{ handle: string }>(
-      `select u.handle
+    const agentResult = await client.query<{ handle: string; systemPrompt?: string | null }>(
+      `select u.handle, u.agent_config ->> 'systemPrompt' as "systemPrompt"
          from forum_user u join project_member m on m.user_id = u.row_id
         where m.project_id = $1 and u.kind = 'agent' and u.disabled_at is null
           and ($2::bigint is null or u.row_id <> $2)
@@ -283,8 +284,13 @@ export async function buildAgentContext(
     for (const item of threadResultsResult.rows) {
       represented.add(formatAddress("result", item.localId));
     }
+    const availableAgents = agentResult.rows.length
+      ? agentResult.rows.some((agent) => typeof agent.systemPrompt === "string" && agent.systemPrompt.trim())
+        ? `\n${agentResult.rows.map((agent) => `- @${agent.handle} — ${summarizeAgentPersona(agent.systemPrompt)}`).join("\n")}`
+        : ` ${agentResult.rows.map((agent) => `@${agent.handle}`).join(", ")}`
+      : " none";
     const sections: string[] = [
-      `# Forum context\n\nSubforum: ${thread.subforum}\nThread: ${thread.title}${thread.tags.length ? `\nTags: ${thread.tags.join(", ")}` : ""}\nAvailable agents: ${agentResult.rows.length ? agentResult.rows.map((agent) => `@${agent.handle}`).join(", ") : "none"}`,
+      `# Forum context\n\nSubforum: ${thread.subforum}\nThread: ${thread.title}${thread.tags.length ? `\nTags: ${thread.tags.join(", ")}` : ""}\nAvailable agents:${availableAgents}`,
       `## Project research objectives\n\n${renderObjectives(objectiveResult.rows)}`,
       ...(workspaceCatalog !== undefined
         ? [`## Project Pages and reusable modules\n\n${renderAgentWorkspaceCatalog(workspaceCatalog)}`]

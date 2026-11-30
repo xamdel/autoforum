@@ -72,10 +72,14 @@ test("Scribe project context renders active agents, subforums, and objective sta
   const ownerEmpty = renderScribeProjectContext({
     isOwner: true,
     objectives: [],
-    agents: [{ handle: "holmes", summary: "Careful evidential reasoning." }],
+    agents: [
+      { handle: "holmes", summary: "Careful evidential reasoning." },
+      { handle: "scribe", summary: "Research assistance." },
+    ],
     subforums: [{ name: "General", description: "Main discussion" }],
   });
   assert.match(ownerEmpty, /@holmes — Careful evidential reasoning\./);
+  assert.match(ownerEmpty, /@scribe \(your public handle\) — Research assistance\./);
   assert.match(ownerEmpty, /General \(Main discussion\)/);
   assert.match(ownerEmpty, /draft_objective/);
 

@@ -50,7 +50,12 @@ test("context attaches introduced records and expands a repeated address only on
           { id: 2, localId: 5, author: "bob", replyToPostId: 1, body: "Trigger [[claim:8]]", refs: ["claim:8"], createdAt: new Date(2) },
         ] };
       }
-      if (sql.includes("from forum_user u join project_member")) return { rows: [{ handle: "al" }, { handle: "critic" }] };
+      if (sql.includes("from forum_user u join project_member")) {
+        return { rows: [
+          { handle: "al", systemPrompt: "You are a well-rounded research participant who can contribute wherever the discussion leads. Careful evidential reasoning." },
+          { handle: "critic", systemPrompt: "Analytical stress testing." },
+        ] };
+      }
       if (sql.includes("from research_objective")) return { rows: [{ localId: 11, label: "Primary aim", body: "Determine which approach is most reliable." }] };
       if (sql.includes("from result r left join discourse_object")) {
         return { rows: [{
@@ -88,7 +93,7 @@ test("context attaches introduced records and expands a repeated address only on
     modules: [{ name: "workflow-nodes", description: "Composable asset workflow graph." }],
   });
   assert.match(rendered, /Subforum: Research/);
-  assert.match(rendered, /Available agents: @al, @critic/);
+  assert.match(rendered, /Available agents:\n- @al — Careful evidential reasoning\.\n- @critic — Analytical stress testing\./);
   assert.match(rendered, /Project research objectives/);
   assert.match(rendered, /\[\[objective:11\]\] Primary aim/);
   assert.match(rendered, /## Project Pages and reusable modules/);
