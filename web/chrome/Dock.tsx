@@ -1,17 +1,13 @@
-// The dock beside the page (state/dock.ts says what is in it). The page is a sibling of the dock, so opening it
-// narrows the page instead of covering it; its left edge drags to resize and double-clicks back to the default.
+// The side Inspector dock beside a thread (proposals and results). Scribe floats independently in ScribeOverlay.tsx.
 
 import { lazy, Suspense, useEffect, useRef, type PointerEvent as ReactPointerEvent } from "react";
 
-import { icons, Loading } from "../components/ui.tsx";
+import { Loading } from "../components/ui.tsx";
 import {
-  closeDockView, dock, dockShowing, hideScribe, selectDockTab, setDockWidth, type DockContext, type DockView,
+  closeDockView, dock, dockShowing, setDockWidth, type DockContext,
 } from "../state/dock.ts";
-import { ScribeChat } from "./ScribeChat.tsx";
 
 const Inspector = lazy(() => import("./Inspector.tsx"));
-
-const viewLabel = (view: DockView) => view.address;
 
 export function Dock({ context }: { context: DockContext }) {
   const state = dock.use();
@@ -24,7 +20,7 @@ export function Dock({ context }: { context: DockContext }) {
     return () => document.body.classList.remove("dock-open");
   }, [showing]);
 
-  if (!showing) return null;
+  if (!showing || !view) return null;
 
   const drag = (event: ReactPointerEvent) => {
     event.preventDefault();
@@ -46,7 +42,6 @@ export function Dock({ context }: { context: DockContext }) {
     window.addEventListener("pointerup", up);
   };
 
-  const both = Boolean(view) && state.scribe[context];
   return (
     <aside
       className="dock"
@@ -54,26 +49,12 @@ export function Dock({ context }: { context: DockContext }) {
       style={state.width ? { width: state.width } : undefined}
       aria-label="Side panel"
       onKeyDown={(event) => {
-        // Escape closes the innermost thing first: a menu open inside the dock, then the dock.
         if (event.key !== "Escape" || event.defaultPrevented || event.currentTarget.querySelector(".popover")) return;
-        if (showing === "view") closeDockView();
-        else hideScribe();
+        closeDockView();
       }}
     >
       <div className="dock-resize" onPointerDown={drag} onDoubleClick={() => setDockWidth(null)} title="Drag to resize; double-click to reset" />
-      {both && view ? (
-        <div className="dock-tabs" role="tablist">
-          <button type="button" role="tab" aria-selected={showing === "view"} className={showing === "view" ? "on" : ""} onClick={() => selectDockTab("view")}>
-            <span className="dock-tab-label">{viewLabel(view)}</span>
-          </button>
-          <button type="button" role="tab" aria-selected={showing === "scribe"} className={showing === "scribe" ? "on" : ""} onClick={() => selectDockTab("scribe")}>
-            {icons.quill} Scribe
-          </button>
-        </div>
-      ) : null}
-      {showing === "view" && view
-        ? <Suspense fallback={<Loading />}><Inspector view={view} /></Suspense>
-        : <ScribeChat />}
+      <Suspense fallback={<Loading />}><Inspector view={view} /></Suspense>
     </aside>
   );
 }

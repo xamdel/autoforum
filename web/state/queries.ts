@@ -88,7 +88,7 @@ export const useTurns = (id: number, enabled: boolean) =>
 /** The person's private Scribe conversations. Watched closely only while one is replying. */
 export const useConversations = (id: number, enabled: boolean) =>
   useQuery(enabled ? keys.conversations(id) : null, () => api<{ conversations: Conversation[] }>(`/projects/${id}/conversations`).then((result) => result.conversations), {
-    every: (list) => (list?.some((conversation) => conversation.status === "running") ? 500 : null),
+    every: (list) => (list?.some((conversation) => conversation.status === "running") ? 3_000 : null),
   });
 
 export const useMessages = (id: number, conversationId: number | null) =>

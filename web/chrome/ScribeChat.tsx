@@ -5,23 +5,34 @@
 // says what it is about when it was started from a thread or a record. Your messages sit on the right; the Scribe's
 // replies link to private drafts in the forum. The model is chosen in the composer.
 
-import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { api, type AgentRecord, type ChatMessage, type Conversation, type ForumDraft, type ObjectiveDraft, type ResearchObjective, type ThinkingLevel } from "../lib/api.ts";
+import {
+  api,
+  type AgentRecord,
+  type ChatMessage,
+  type ChatStep,
+  type Conversation,
+  type ForumDraft,
+  type ObjectiveDraft,
+  type ResearchObjective,
+  type ThinkingLevel,
+} from "../lib/api.ts";
 import { describeError, plural } from "../lib/format.ts";
 import { invalidate, setQueryData } from "../lib/query.ts";
 import { addressLink, forumDraftPath, useRoute } from "../lib/router.ts";
-import { Markdown, plainLine } from "../components/Markdown.tsx";
+import { Markdown, plainLine, Reference } from "../components/Markdown.tsx";
 import { ModelPicker } from "../components/ModelPicker.tsx";
 import { SmartTextarea } from "../components/SmartTextarea.tsx";
 import {
   copyText, Dots, flash, flashFailure, icons, KindIcon, PanelFrame, Popover, Time, Timer, useAutoGrow,
 } from "../components/ui.tsx";
-import { hideScribe, revealForumDraft } from "../state/dock.ts";
+import { dock, hideScribe, revealForumDraft, toggleScribeExpanded } from "../state/dock.ts";
 import { useProject } from "../state/project.tsx";
 import { keys, useAgents, useConversations, useForumDrafts, useMessages, useModelApiKeys, useObjectiveDrafts, usePreview } from "../state/queries.ts";
 import {
-  chat, dismissFailure, modelIsSet, scribeModel, scribeModelNeedsDefault, selectChat, sendToScribe, setScribeModel, stopScribe, takePrefill, type ScribeModel,
+  chat, clearLiveStream, connectScribeStream, dismissFailure, modelIsSet, retryScribe, scribeModel, scribeModelNeedsDefault,
+  selectChat, sendToScribe, setScribeModel, stopScribe, takePrefill, type LiveStream, type ScribeModel,
 } from "../state/scribe.ts";
 
 /** Unsent text, by conversation, so closing the dock or switching conversations never loses it. */
@@ -194,16 +205,212 @@ function InlineObjectiveDraft({ draft, projectId }: { draft: ObjectiveDraft; pro
   );
 }
 
-const Message = memo(function Message({ message, drafts, objectiveDrafts, projectId }: {
+function formatStepDuration(ms: number | undefined): string | null {
+  if (ms === undefined || !Number.isFinite(ms)) return null;
+  if (ms < 1_000) return `${Math.max(1, Math.round(ms))}ms`;
+  const seconds = ms / 1_000;
+  return seconds < 10 ? `${seconds.toFixed(1)}s` : `${Math.round(seconds)}s`;
+}
+
+const PAST_TENSE_PREFIX: Array<[string, string]> = [
+  ["Reading ", "Read "],
+  ["Writing ", "Wrote "],
+  ["Listing ", "Listed "],
+  ["Searching ", "Searched "],
+  ["Saving ", "Saved "],
+  ["Running ", "Ran "],
+  ["Checking ", "Checked "],
+  ["Drafting ", "Drafted "],
+  ["Revising ", "Revised "],
+  ["Posting ", "Posted "],
+  ["Creating ", "Created "],
+  ["Using ", "Used "],
+  ["Working on ", "Worked on "],
+];
+
+function completedStepLabel(label: string): string {
+  const clean = label.replace(/…$/, "");
+  for (const [present, past] of PAST_TENSE_PREFIX) {
+    if (clean.startsWith(present)) return `${past}${clean.slice(present.length)}`;
+  }
+  return clean;
+}
+
+function splitThinking(raw: string): { heading: string; body: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) return { heading: "", body: "" };
+  const lines = trimmed.split(/\r?\n/);
+  const firstIndex = lines.findIndex((line) => line.trim().length > 0);
+  const firstLine = (firstIndex >= 0 ? lines[firstIndex]! : trimmed).trim();
+  const rest = firstIndex >= 0 ? lines.slice(firstIndex + 1).join("\n").trim() : "";
+  const stripped = firstLine.replace(/^#+\s*/, "").replace(/^\*\*(.+?)\*\*$/, "$1").trim();
+  if (!rest && stripped.length > 110) {
+    return { heading: `${stripped.slice(0, 109).trimEnd()}…`, body: trimmed };
+  }
+  return { heading: stripped || firstLine, body: rest };
+}
+
+const STEP_REF_RE = /\[\[((?:thread|post|source|excerpt|result|question|claim|evidence|proposal|rel|objective):[1-9]\d*(?:#[a-z][a-z0-9_-]{0,63})?)\]\]/g;
+
+function StepLabel({ text, projectId }: { text: string; projectId: number }) {
+  if (!text.includes("[[")) return <>{text}</>;
+  const parts: Array<string | { address: string }> = [];
+  let last = 0;
+  for (const match of text.matchAll(STEP_REF_RE)) {
+    const index = match.index ?? 0;
+    if (index > last) parts.push(text.slice(last, index));
+    parts.push({ address: match[1]! });
+    last = index + match[0].length;
+  }
+  if (last < text.length) parts.push(text.slice(last));
+  if (parts.length === 1 && typeof parts[0] === "string") return <>{text}</>;
+  return (
+    <>
+      {parts.map((part, index) => (typeof part === "string"
+        ? <span key={index}>{part}</span>
+        : <Reference key={index} address={part.address} projectId={projectId} />))}
+    </>
+  );
+}
+
+function StepList({ steps, projectId }: { steps: readonly ChatStep[]; projectId: number }) {
+  return (
+    <ol className="scribe-steps">
+      {steps.map((step) => {
+        if (step.kind === "note") {
+          return (
+            <li key={step.id} className="scribe-step scribe-step-note">
+              <Markdown text={step.text} />
+            </li>
+          );
+        }
+        if (step.kind === "thinking") {
+          const { heading, body } = splitThinking(step.text);
+          if (!heading) return null;
+          return (
+            <li key={step.id} className="scribe-step scribe-step-thinking">
+              {body ? (
+                <details className="scribe-thinking-details">
+                  <summary>
+                    <span className="scribe-trace-caret" aria-hidden="true">{icons.caret}</span>
+                    <span>{heading}</span>
+                  </summary>
+                  <div className="scribe-thinking-body"><Markdown text={body} /></div>
+                </details>
+              ) : (
+                <div className="scribe-thinking-line">{heading}</div>
+              )}
+            </li>
+          );
+        }
+        const duration = step.status === "running" ? null : formatStepDuration(step.durationMs);
+        const label = step.status === "running" ? step.label : completedStepLabel(step.label);
+        return (
+          <li key={step.id} className={`scribe-step scribe-step-tool ${step.status}`}>
+            <div className="scribe-step-line">
+              <span className="scribe-step-mark" aria-hidden="true">
+                {step.status === "running" ? <i className="step-pulse" /> : step.status === "error" ? icons.close : icons.check}
+              </span>
+              <span className="scribe-step-label"><StepLabel text={label} projectId={projectId} /></span>
+              {duration ? <span className="scribe-step-time">{duration}</span> : null}
+            </div>
+            {step.status === "error" && step.error ? (
+              <div className="scribe-step-error">{step.error}</div>
+            ) : null}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function StepTrace({ steps, projectId }: { steps: readonly ChatStep[]; projectId: number }) {
+  if (!steps.length) return null;
+  const toolSteps = steps.filter((step): step is Extract<ChatStep, { kind: "tool" }> => step.kind === "tool");
+  const errorCount = toolSteps.filter((step) => step.status === "error").length;
+  const totalMs = toolSteps.reduce((sum, step) => sum + (step.durationMs ?? 0), 0);
+  const duration = totalMs > 0 ? formatStepDuration(totalMs) : null;
+  const title = toolSteps.length
+    ? plural(toolSteps.length, "step")
+    : steps.every((step) => step.kind === "thinking") ? "Thought" : plural(steps.length, "step");
+  return (
+    <details className="scribe-trace">
+      <summary>
+        <span className="scribe-trace-caret" aria-hidden="true">{icons.caret}</span>
+        <span>{title}</span>
+        {errorCount ? <span className="scribe-trace-errors">· {plural(errorCount, "error")}</span> : null}
+        {duration ? <span className="scribe-trace-time">· {duration}</span> : null}
+      </summary>
+      <StepList steps={steps} projectId={projectId} />
+    </details>
+  );
+}
+
+function LiveReply({ live, since, fallbackLabel, stopping, canStop, onStop, projectId }: {
+  live: LiveStream | undefined;
+  since: number | string;
+  fallbackLabel: string | null;
+  stopping: boolean;
+  canStop: boolean;
+  onStop(): void;
+  projectId: number;
+}) {
+  const steps = live?.steps ?? [];
+  const thinking = live?.thinking ?? "";
+  const text = live?.text ?? "";
+  const hasRunningTool = steps.some((step) => step.kind === "tool" && step.status === "running");
+  const liveThought = splitThinking(thinking);
+  const activityLabel = !steps.length && !thinking && !text && !hasRunningTool ? (live?.activity?.label ?? fallbackLabel) : null;
+  return (
+    <article className="msg scribe live" role="status" aria-live="polite">
+      <div className="msg-who">
+        {icons.quill} Scribe
+        <Dots />
+        <span className="muted"><Timer since={since} /></span>
+        <button
+          type="button"
+          className="link scribe-stop"
+          disabled={stopping || !canStop}
+          onClick={onStop}
+        >
+          {stopping ? "Stopping…" : "Stop"}
+        </button>
+      </div>
+      {steps.length ? <StepList steps={steps} projectId={projectId} /> : null}
+      {liveThought.heading ? (
+        <div className="scribe-live-thinking">
+          <div className="scribe-live-status">
+            <span className="scribe-step-mark" aria-hidden="true"><i className="step-pulse" /></span>
+            <span>{liveThought.heading}</span>
+          </div>
+          {liveThought.body ? <div className="scribe-thinking-body"><Markdown text={liveThought.body} /></div> : null}
+        </div>
+      ) : activityLabel ? (
+        <div className="scribe-live-status">
+          <span className="scribe-step-mark" aria-hidden="true"><i className="step-pulse" /></span>
+          <span className="muted"><StepLabel text={activityLabel} projectId={projectId} /></span>
+        </div>
+      ) : null}
+      {text ? (
+        <div className="scribe-live-text">
+          <Markdown text={text} />
+        </div>
+      ) : null}
+    </article>
+  );
+}
+
+const Message = memo(function Message({ message, drafts, objectiveDrafts, projectId, innerRef }: {
   message: ChatMessage;
   drafts: ForumDraft[];
   objectiveDrafts: ObjectiveDraft[];
   projectId: number;
+  innerRef?: (element: HTMLDivElement | null) => void;
 }) {
   if (message.role === "system") return <div className="chat-note">{message.body}</div>;
   if (message.role === "user") {
     return (
-      <div className="msg mine">
+      <div className="msg mine" ref={innerRef}>
         <Markdown text={message.body} />
       </div>
     );
@@ -211,6 +418,7 @@ const Message = memo(function Message({ message, drafts, objectiveDrafts, projec
   return (
     <article className="msg scribe">
       <div className="msg-who">{icons.quill} Scribe <span className="muted"><Time at={message.createdAt} /></span></div>
+      {message.steps?.length ? <StepTrace steps={message.steps} projectId={projectId} /> : null}
       <Markdown text={message.body} />
       {objectiveDrafts.map((draft) => (
         <InlineObjectiveDraft key={draft.id} draft={draft} projectId={projectId} />
@@ -266,18 +474,54 @@ function ConversationView({ selected, conversation, agents }: { selected: number
   const [stopping, setStopping] = useState(false);
   const messages = useMessages(projectId, conversation?.id ?? null);
   const pending = conversation ? state.pending[conversation.id] : undefined;
+  const live = conversation ? state.live[conversation.id] : undefined;
   const running = Boolean(pending) || conversation?.status === "running";
   const failure = conversation ? state.failures[conversation.id] : undefined;
   const anchor = conversation ? conversation.anchor : state.anchors[projectId] ?? null;
+  const sentNonce = conversation ? state.sentNonce[conversation.id] ?? 0 : 0;
   const log = useRef<HTMLDivElement>(null);
-  const stick = useRef(true);
+  const lastUserRef = useRef<HTMLDivElement | null>(null);
+  const didInitialScroll = useRef(false);
+  const handledSentNonce = useRef(running ? 0 : sentNonce);
+  const followMode = useRef<"none" | "ceiling" | "tail">(pending || running ? "ceiling" : "none");
+  const programmaticScroll = useRef(false);
+  const [showScrollDown, setShowScrollDown] = useState(false);
   const input = useAutoGrow(text);
   const list = messages.data ?? [];
-  const waitingToShow = pending && list.length <= pending.base;
+  const waitingToShow = Boolean(pending?.body && list.length <= pending.base);
+  const settledLive = Boolean(live?.doneMessageId && list.some((message) => message.id === live.doneMessageId));
+  const showLive = running || Boolean(live && !settledLive);
+  const hasUserTail = list.length > 0 && list[list.length - 1]?.role === "user";
+  const setLastUserEl = useCallback((element: HTMLDivElement | null) => {
+    lastUserRef.current = element;
+  }, []);
+
+  let lastUserIndex = -1;
+  if (!waitingToShow) {
+    for (let index = list.length - 1; index >= 0; index -= 1) {
+      if (list[index]?.role === "user") {
+        lastUserIndex = index;
+        break;
+      }
+    }
+  }
 
   useEffect(() => {
     if (!running) setStopping(false);
   }, [running]);
+
+  // Connect to the live SSE trace whenever a conversation is running (including after reload or switching chats).
+  useEffect(() => {
+    if (conversation && running) connectScribeStream(projectId, conversation.id);
+  }, [projectId, conversation?.id, running]);
+
+  // Clear finished live stream once the persisted reply is in the message list (or the run ended without a message).
+  useEffect(() => {
+    if (!conversation || !live) return;
+    if (settledLive || (!running && !live.doneMessageId)) {
+      clearLiveStream(conversation.id);
+    }
+  }, [conversation?.id, live, settledLive, running]);
 
   const write = (next: string) => {
     setText(next);
@@ -291,9 +535,59 @@ function ConversationView({ selected, conversation, agents }: { selected: number
     if (conversation) invalidate(keys.messages(projectId, conversation.id));
   }, [stamp, projectId, conversation?.id]);
 
+  // Follow new output downward from the bottom without jumping the user's message to the top of a blank window,
+  // and stop auto-scrolling the moment the user's own prompt reaches the top edge of the viewport.
   useLayoutEffect(() => {
-    if (log.current && stick.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [messages.data, running, waitingToShow, failure]);
+    const logEl = log.current;
+    if (!logEl) return;
+    const padTop = Number.parseFloat(window.getComputedStyle(logEl).paddingTop) || 16;
+    const maxScrollTop = Math.max(0, logEl.scrollHeight - logEl.clientHeight);
+    const userEl = lastUserRef.current;
+
+    const applyScrollTop = (target: number) => {
+      const clamped = Math.max(0, Math.min(target, maxScrollTop));
+      if (Math.abs(logEl.scrollTop - clamped) > 0.5) {
+        programmaticScroll.current = true;
+        logEl.scrollTop = clamped;
+      }
+      setShowScrollDown(logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight > 64);
+    };
+
+    if (sentNonce > handledSentNonce.current && (userEl || list.length > 0)) {
+      handledSentNonce.current = sentNonce;
+      didInitialScroll.current = true;
+      followMode.current = "ceiling";
+      const ceiling = userEl ? Math.max(0, userEl.offsetTop - padTop) : maxScrollTop;
+      applyScrollTop(Math.min(maxScrollTop, ceiling));
+      return;
+    }
+
+    if (!didInitialScroll.current && (list.length > 0 || waitingToShow)) {
+      didInitialScroll.current = true;
+      if (running) followMode.current = "ceiling";
+      const ceiling = userEl ? Math.max(0, userEl.offsetTop - padTop) : maxScrollTop;
+      applyScrollTop(Math.min(maxScrollTop, ceiling));
+      return;
+    }
+
+    if (followMode.current === "tail") {
+      applyScrollTop(maxScrollTop);
+    } else if (followMode.current === "ceiling") {
+      const ceiling = userEl ? Math.max(0, userEl.offsetTop - padTop) : maxScrollTop;
+      applyScrollTop(Math.min(maxScrollTop, ceiling));
+    } else {
+      setShowScrollDown(logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight > 64);
+    }
+  }, [list, live, running, showLive, waitingToShow, failure, sentNonce]);
+
+  const jumpToBottom = () => {
+    const logEl = log.current;
+    if (!logEl) return;
+    followMode.current = running ? "tail" : "none";
+    programmaticScroll.current = true;
+    logEl.scrollTo({ top: logEl.scrollHeight, behavior: "smooth" });
+    setShowScrollDown(false);
+  };
 
   useEffect(() => {
     const timer = window.setTimeout(() => input.current?.focus({ preventScroll: true }), 30);
@@ -324,7 +618,6 @@ function ConversationView({ selected, conversation, agents }: { selected: number
     if (!body || running) return;
     if (!ready) return flash(isOwner ? "Choose the Scribe's model first (the chip under the message box)." : "The owner has not configured the Scribe's model yet.");
     write("");
-    stick.current = true;
     sendToScribe(projectId, selected, body, list.length, model).catch((error: unknown) => {
       flash(describeError(error));
       write(body);
@@ -333,52 +626,61 @@ function ConversationView({ selected, conversation, agents }: { selected: number
 
   const drafts = useForumDrafts(projectId);
   const objectiveDrafts = useObjectiveDrafts(projectId, isOwner);
+  const canRetry = Boolean(conversation && !running && (hasUserTail || failure?.body));
 
   return (
     <div className="chat">
       {anchor ? <AnchorBar projectId={projectId} address={anchor} onClear={conversation ? undefined : () => selectChat(projectId, "new", null)} /> : null}
-      <div
-        className="chat-log"
-        ref={log}
-        onScroll={(event) => {
-          const element = event.currentTarget;
-          stick.current = element.scrollHeight - element.scrollTop - element.clientHeight < 90;
-        }}
-      >
-        {!list.length && !waitingToShow && !messages.loading ? (
-          <div className="chat-intro">
-            <span className="chat-intro-mark">{icons.quill}</span>
-            <h3>Ask the Scribe</h3>
-            <p>{canEditWorkspace
-              ? "It reads this project's forum and sources, drafts posts for you to publish, and creates and edits Pages with you. This conversation is private to you."
-              : "It reads this project's forum and sources, researches the web, and drafts posts for you to publish. This conversation is private to you."}</p>
-            <div className="chat-starters">
-              {suggestionsFor(route.segments[1], anchor, canEditWorkspace).map((starter) => (
-                <button type="button" key={starter} onClick={() => (write(starter), input.current?.focus())}>{starter.trimEnd()}{starter.endsWith(" ") ? "…" : ""}</button>
-              ))}
+      <div className="chat-log-wrap">
+        <div
+          className="chat-log"
+          ref={log}
+          onScroll={(event) => {
+            const element = event.currentTarget;
+            const below = element.scrollHeight - element.scrollTop - element.clientHeight;
+            setShowScrollDown(below > 64);
+            if (programmaticScroll.current) {
+              programmaticScroll.current = false;
+              return;
+            }
+            if (below < 32 && running) followMode.current = "tail";
+            else followMode.current = "none";
+          }}
+        >
+          {!list.length && !waitingToShow && !messages.loading ? (
+            <div className="chat-intro">
+              <span className="chat-intro-mark">{icons.quill}</span>
+              <h3>Ask the Scribe</h3>
+              <p>{canEditWorkspace
+                ? "It reads this project's forum and sources, drafts posts for you to publish, and creates and edits Pages with you. This conversation is private to you."
+                : "It reads this project's forum and sources, researches the web, and drafts posts for you to publish. This conversation is private to you."}</p>
+              <div className="chat-starters">
+                {suggestionsFor(route.segments[1], anchor, canEditWorkspace).map((starter) => (
+                  <button type="button" key={starter} onClick={() => (write(starter), input.current?.focus())}>{starter.trimEnd()}{starter.endsWith(" ") ? "…" : ""}</button>
+                ))}
+              </div>
             </div>
-          </div>
-        ) : null}
-        {list.map((message) => (
-          <Message
-            key={message.id}
-            message={message}
-            drafts={(drafts.data ?? []).filter((draft) => draft.messageId === message.id)}
-            objectiveDrafts={(objectiveDrafts.data ?? []).filter((draft) => draft.messageId === message.id)}
-            projectId={projectId}
-          />
-        ))}
-        {waitingToShow ? <div className="msg mine sending"><Markdown text={pending.body} /></div> : null}
-        {running ? (
-          <div className="msg working" role="status">
-            <Dots />
-            <span>The Scribe is working</span>
-            <Timer since={pending?.startedAt ?? conversation?.updatedAt ?? Date.now()} />
-            <button
-              type="button"
-              className="link scribe-stop"
-              disabled={stopping || !conversation}
-              onClick={() => {
+          ) : null}
+          {list.map((message, index) => (
+            <Message
+              key={message.id}
+              message={message}
+              drafts={(drafts.data ?? []).filter((draft) => draft.messageId === message.id)}
+              objectiveDrafts={(objectiveDrafts.data ?? []).filter((draft) => draft.messageId === message.id)}
+              projectId={projectId}
+              innerRef={index === lastUserIndex ? setLastUserEl : undefined}
+            />
+          ))}
+          {waitingToShow && pending ? <div className="msg mine sending" ref={setLastUserEl}><Markdown text={pending.body} /></div> : null}
+          {showLive ? (
+            <LiveReply
+              live={live}
+              since={live?.startedAt ?? pending?.startedAt ?? conversation?.updatedAt ?? Date.now()}
+              fallbackLabel={conversation?.activity?.label ?? null}
+              stopping={stopping}
+              canStop={Boolean(conversation)}
+              projectId={projectId}
+              onStop={() => {
                 if (!conversation) return;
                 setStopping(true);
                 void stopScribe(projectId, conversation.id).catch((error: unknown) => {
@@ -386,17 +688,40 @@ function ConversationView({ selected, conversation, agents }: { selected: number
                   flash(describeError(error));
                 });
               }}
-            >
-              {stopping ? "Stopping…" : "Stop"}
-            </button>
-            <span className="muted working-note">{conversation?.activity?.label ?? "Thinking through the request…"}</span>
-          </div>
-        ) : null}
-        {failure ? (
-          <div className="chat-error" role="alert">
-            <span><b>The Scribe could not reply.</b> {failure}</span>
-            <button type="button" className="link" onClick={() => conversation && dismissFailure(conversation.id)}>Dismiss</button>
-          </div>
+            />
+          ) : null}
+          {failure ? (
+            <div className="chat-error" role="alert">
+              <span><b>The Scribe could not reply.</b> {failure.message}</span>
+              <div className="chat-error-actions">
+                {canRetry ? (
+                  <button
+                    type="button"
+                    className="link"
+                    onClick={() => {
+                      if (!conversation) return;
+                      if (!ready) return flash(isOwner ? "Choose the Scribe's model first (the chip under the message box)." : "The owner has not configured the Scribe's model yet.");
+                      retryScribe(projectId, conversation.id, list.length, hasUserTail, model);
+                    }}
+                  >
+                    Retry
+                  </button>
+                ) : null}
+                <button type="button" className="link" onClick={() => conversation && dismissFailure(conversation.id)}>Dismiss</button>
+              </div>
+            </div>
+          ) : null}
+        </div>
+        {showScrollDown ? (
+          <button
+            type="button"
+            className="chat-jump-bottom"
+            onClick={jumpToBottom}
+            title="Jump to bottom"
+            aria-label="Jump to bottom"
+          >
+            {icons.chevron}
+          </button>
         ) : null}
       </div>
 
@@ -462,6 +787,7 @@ export function ScribeChat() {
   const conversations = useConversations(projectId, true);
   const agents = useAgents(projectId, isOwner);
   const state = chat.use();
+  const expanded = dock.use().scribeExpanded;
   const list = conversations.data;
 
   // A stored choice that no longer exists (another database, a different person) falls back to a new conversation.
@@ -524,7 +850,19 @@ export function ScribeChat() {
         </Popover>
       }
       actions={
-        <button type="button" className="icon-button" title="New conversation" aria-label="New conversation" onClick={() => selectChat(projectId, "new", null)}>{icons.plus}</button>
+        <>
+          <button
+            type="button"
+            className={`icon-button ${expanded ? "on" : ""}`}
+            title={expanded ? "Restore compact size" : "Expand Scribe"}
+            aria-label={expanded ? "Restore compact size" : "Expand Scribe"}
+            aria-pressed={expanded}
+            onClick={toggleScribeExpanded}
+          >
+            {icons.expand}
+          </button>
+          <button type="button" className="icon-button" title="New conversation" aria-label="New conversation" onClick={() => selectChat(projectId, "new", null)}>{icons.plus}</button>
+        </>
       }
     >
       {list === undefined && conversations.loading

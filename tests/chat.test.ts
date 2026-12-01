@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { describeScribeToolActivity, reconcileScribeConversations } from "../src/chat.ts";
+import { createScribeRunTracker, describeScribeToolActivity, reconcileScribeConversations, type ScribeStreamEvent } from "../src/chat.ts";
 import type { AppDatabase } from "../src/db.ts";
 import { renderScribeHistory, renderScribeProjectContext, renderWorkspaceCatalog, scribeSystemPrompt } from "../src/scribe.ts";
 
@@ -158,4 +158,104 @@ test("startup releases Scribe conversations interrupted by the previous process"
   assert.equal(await reconcileScribeConversations(database), 2);
   assert.match(statement, /set status = 'idle'/);
   assert.match(statement, /where status = 'running'/);
+});
+
+test("Scribe run tracker promotes real thinking and pre-tool text, tracks tool durations/errors, and omits canned status text", () => {
+  let clock = 1_700_000_000_000;
+  const tracker = createScribeRunTracker({ isOwner: true, now: () => clock });
+  const received: ScribeStreamEvent[] = [];
+  const unsubscribe = tracker.subscribe((event) => received.push(event));
+
+  assert.equal(tracker.getActivity(), null);
+
+  tracker.onTextEvent({ type: "thinking_delta", delta: "**Inspecting workspace**" });
+  tracker.onTextEvent({ type: "text_delta", delta: "Let me check " });
+  tracker.onTextEvent({ type: "text_delta", delta: "the workspace." });
+
+  clock += 250;
+  tracker.onToolActivity({
+    phase: "start",
+    callId: "call-1",
+    toolName: "list_workspace",
+    input: { path: "pages" },
+  });
+
+  // Late subscriber sees the promoted thinking, note, and running tool step in its initial snapshot.
+  const midSnapshot = tracker.snapshot();
+  assert.equal(midSnapshot.type, "snapshot");
+  assert.equal(midSnapshot.thinking, "");
+  assert.equal(midSnapshot.text, "");
+  assert.equal(midSnapshot.steps.length, 3);
+  assert.equal(midSnapshot.steps[0]?.kind, "thinking");
+  if (midSnapshot.steps[0]?.kind === "thinking") {
+    assert.equal(midSnapshot.steps[0].text, "**Inspecting workspace**");
+  }
+  assert.deepEqual(midSnapshot.steps[1], {
+    kind: "note",
+    id: "note-1",
+    text: "Let me check the workspace.",
+    createdAt: new Date(1_700_000_000_250).toISOString(),
+  });
+  assert.equal(midSnapshot.steps[2]?.kind, "tool");
+  if (midSnapshot.steps[2]?.kind === "tool") {
+    assert.equal(midSnapshot.steps[2].status, "running");
+    assert.equal(midSnapshot.steps[2].label, "Listing pages…");
+  }
+
+  clock += 420;
+  tracker.onToolActivity({ phase: "end", callId: "call-1", toolName: "list_workspace", isError: false });
+  assert.equal(tracker.getActivity(), null);
+
+  clock += 100;
+  tracker.onToolActivity({ phase: "start", callId: "call-2", toolName: "read_address", input: { address: "thread:9" } });
+  clock += 180;
+  tracker.onToolActivity({ phase: "end", callId: "call-2", toolName: "read_address", isError: true, error: "address_not_found" });
+
+  tracker.onTextEvent({ type: "text_delta", delta: "Final reply text." });
+
+  // Final reply text is NOT promoted into persistedSteps (so it is not duplicated above the message body).
+  const persisted = tracker.persistedSteps();
+  assert.equal(persisted.length, 4);
+  assert.equal(persisted[0]?.kind, "thinking");
+  assert.equal(persisted[1]?.kind, "note");
+  assert.equal(persisted[2]?.kind, "tool");
+  if (persisted[2]?.kind === "tool") {
+    assert.equal(persisted[2].status, "done");
+    assert.equal(persisted[2].durationMs, 420);
+  }
+  assert.equal(persisted[3]?.kind, "tool");
+  if (persisted[3]?.kind === "tool") {
+    assert.equal(persisted[3].status, "error");
+    assert.equal(persisted[3].durationMs, 180);
+    assert.equal(persisted[3].error, "address_not_found");
+  }
+
+  tracker.finish({ status: "done", messageId: 99 });
+  unsubscribe();
+
+  assert.equal(received.at(-1)?.type, "done");
+  assert.deepEqual(tracker.snapshot(), { type: "done", status: "done", messageId: 99 });
+});
+
+test("Scribe run tracker masks workspace tool labels and errors for non-owners", () => {
+  const tracker = createScribeRunTracker({ isOwner: false, now: () => 1_700_000_000_000 });
+  tracker.onToolActivity({
+    phase: "start",
+    callId: "ws-1",
+    toolName: "write_workspace_file",
+    input: { path: "secret/path.ts", content: "top-secret" },
+  });
+  tracker.onToolActivity({
+    phase: "end",
+    callId: "ws-1",
+    toolName: "write_workspace_file",
+    isError: true,
+    error: "ENOENT: secret/path.ts",
+  });
+  const [step] = tracker.persistedSteps();
+  assert.equal(step?.kind, "tool");
+  if (step?.kind === "tool") {
+    assert.equal(step.label, "Working on project Pages…");
+    assert.equal(step.error, "Workspace action failed.");
+  }
 });

@@ -64,7 +64,7 @@ function tourStops(projectName: string, agent: string | null): Stop[] {
     {
       target: '[data-tour="scribe"]',
       title: "Scribe",
-      body: <p>Your <b>private</b> AI assistant. Ask it to summarize a discussion, explain something, or help you draft a reply. Only you can see your conversation, and it never posts anything for you. It opens beside the page you are reading.</p>,
+      body: <p>Your <b>private</b> AI assistant. Ask it to summarize a discussion, explain something, or help you draft a reply. Only you can see your conversation, and it never posts anything for you. It floats over the page without resizing what you are reading.</p>,
     },
     {
       target: '[data-tour="account"]',

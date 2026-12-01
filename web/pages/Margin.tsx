@@ -53,8 +53,7 @@ function useStickyBothWays() {
 }
 
 function useDockView(): DockView | null {
-  const state = dock.use();
-  return state.tab === "view" ? state.view : null;
+  return dock.use().view;
 }
 
 function ProposalNote({ proposal, results, threadId }: { proposal: DiscourseObject; results: ForumResult[]; threadId: number }) {

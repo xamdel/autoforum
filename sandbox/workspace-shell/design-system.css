@@ -51,6 +51,9 @@
   --pompeii: #a3352a;
   --pompeii-dark: #7e261d;
   --pompeii-soft: #f4e1dc;
+  /* The primary action's fill, at rest and under the pointer: .primary, and anything else that must match it. */
+  --primary-fill: linear-gradient(180deg, #b43c30, var(--pompeii-dark));
+  --primary-fill-hover: linear-gradient(180deg, var(--pompeii), #6c2018);
   --gold: #b08a3e;
   --gold-soft: #efe2c2;
   --lapis: #2f5674;
@@ -142,8 +145,8 @@ button:hover, .button:hover { border-color: var(--stone-dark); text-decoration: 
 button:disabled { opacity: 0.5; cursor: default; }
 button.small, .button.small { padding: 0.16rem 0.55rem; font-size: 0.84rem; }
 button.on { background: var(--stone); border-color: var(--stone-dark); }
-.primary { background: linear-gradient(180deg, #b43c30, var(--pompeii-dark)); border-color: #6c2018; color: #fff6ea; letter-spacing: 0.02em; }
-.primary:hover { background: linear-gradient(180deg, #a3352a, #6c2018); border-color: #5a1a13; color: #fff; }
+.primary { background: var(--primary-fill); border-color: #6c2018; color: #fff6ea; letter-spacing: 0.02em; }
+.primary:hover { background: var(--primary-fill-hover); border-color: #5a1a13; color: #fff; }
 .primary:disabled { background: linear-gradient(180deg, #b9867f, #9c6a63); border-color: #8b5c55; opacity: 0.75; }
 .danger { color: var(--bad); border-color: #e3c3bb; }
 .danger:hover { background: #f8e6e1; border-color: var(--bad); }

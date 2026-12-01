@@ -36,14 +36,23 @@ export interface ClaudeScribeOptions {
   tools: ClaudeCompatibleTool[];
   abortController: AbortController;
   onToolActivity?(activity: ClaudeToolActivity): void;
+  onTextEvent?(event: ClaudeTextEvent): void;
   onEvent?(message: SDKMessage): void;
 }
+
+export type ClaudeTextEvent =
+  | { type: "text_delta"; delta: string }
+  | { type: "text_reset" }
+  | { type: "thinking_delta"; delta: string }
+  | { type: "thinking_reset" };
 
 export interface ClaudeToolActivity {
   phase: "start" | "end";
   callId: string;
   toolName: string;
   input?: Record<string, unknown>;
+  isError?: boolean;
+  error?: string;
 }
 
 export interface ClaudeScribeResult {
@@ -104,6 +113,24 @@ function inputStream() {
   };
 }
 
+function workspaceCommandFailure(name: string, content: unknown[]): string | undefined {
+  if (name !== "run_workspace_command") return undefined;
+  const first = content[0] as { type?: unknown; text?: unknown } | undefined;
+  if (first?.type !== "text" || typeof first.text !== "string") return undefined;
+  try {
+    const parsed = JSON.parse(first.text) as { exitCode?: unknown; stderr?: unknown; stdout?: unknown };
+    if (typeof parsed.exitCode !== "number" || parsed.exitCode === 0) return undefined;
+    const detail = (typeof parsed.stderr === "string" && parsed.stderr.trim()
+      ? parsed.stderr.trim()
+      : typeof parsed.stdout === "string" ? parsed.stdout.trim() : "")
+      .split(/\r?\n/, 1)[0]
+      ?.trim();
+    return detail ? `exit ${parsed.exitCode}: ${detail}` : `exit ${parsed.exitCode}`;
+  } catch {
+    return undefined;
+  }
+}
+
 function toolServer(
   tools: ClaudeCompatibleTool[],
   signal: AbortSignal,
@@ -115,16 +142,25 @@ function toolServer(
     if (!selected) return { content: [{ type: "text" as const, text: `tool_not_available:${name}` }], isError: true };
     const callId = `${name}-${randomUUID()}`;
     onToolActivity?.({ phase: "start", callId, toolName: name, input: params });
+    let toolError: string | undefined;
     try {
       const result = await selected.execute(callId, params, signal, undefined, undefined as never);
+      toolError = workspaceCommandFailure(name, result.content);
       return { content: result.content as never };
     } catch (error) {
+      toolError = error instanceof Error ? error.message : String(error);
       return {
-        content: [{ type: "text" as const, text: error instanceof Error ? error.message : String(error) }],
+        content: [{ type: "text" as const, text: toolError }],
         isError: true,
       };
     } finally {
-      onToolActivity?.({ phase: "end", callId, toolName: name });
+      onToolActivity?.({
+        phase: "end",
+        callId,
+        toolName: name,
+        isError: toolError !== undefined,
+        ...(toolError !== undefined ? { error: toolError } : {}),
+      });
     }
   };
   const pathValue = z.string().max(500).describe("Path relative to /workspace");
@@ -231,11 +267,71 @@ export async function runClaudeScribe(options: ClaudeScribeOptions): Promise<Cla
       allowedTools: options.tools.map((candidate) => `mcp__autoforum__${candidate.name}`),
       permissionMode: "dontAsk",
       persistSession: false,
+      includePartialMessages: true,
     },
   });
+  let streamedTextInMessage = false;
+  let streamedThinkingInMessage = false;
+  let sawTextBlockInMessage = false;
+  let sawThinkingBlockInMessage = false;
   try {
     for await (const message of session) {
+      if (message.type === "stream_event") {
+        if (message.parent_tool_use_id === null) {
+          const event = message.event as {
+            type?: string;
+            content_block?: { type?: string };
+            delta?: { type?: string; text?: string; thinking?: string };
+          };
+          if (event.type === "message_start") {
+            streamedTextInMessage = false;
+            streamedThinkingInMessage = false;
+            sawTextBlockInMessage = false;
+            sawThinkingBlockInMessage = false;
+            options.onTextEvent?.({ type: "thinking_reset" });
+            options.onTextEvent?.({ type: "text_reset" });
+          } else if (event.type === "content_block_start" && event.content_block?.type === "text") {
+            if (sawTextBlockInMessage) options.onTextEvent?.({ type: "text_delta", delta: "\n" });
+            sawTextBlockInMessage = true;
+          } else if (event.type === "content_block_start" && event.content_block?.type === "thinking") {
+            if (sawThinkingBlockInMessage) options.onTextEvent?.({ type: "thinking_delta", delta: "\n" });
+            sawThinkingBlockInMessage = true;
+          } else if (event.type === "content_block_delta" && event.delta?.type === "text_delta" && event.delta.text) {
+            streamedTextInMessage = true;
+            options.onTextEvent?.({ type: "text_delta", delta: event.delta.text });
+          } else if (event.type === "content_block_delta" && event.delta?.type === "thinking_delta" && event.delta.thinking) {
+            streamedThinkingInMessage = true;
+            options.onTextEvent?.({ type: "thinking_delta", delta: event.delta.thinking });
+          }
+        }
+        continue;
+      }
       options.onEvent?.(message);
+      if (message.type === "assistant" && message.parent_tool_use_id === null) {
+        const blocks = (message.message as { content?: unknown } | undefined)?.content;
+        if (Array.isArray(blocks)) {
+          if (!streamedThinkingInMessage) {
+            const thinking = blocks
+              .filter((block): block is { type: "thinking"; thinking: string } => {
+                const candidate = block as { type?: unknown; thinking?: unknown };
+                return candidate.type === "thinking" && typeof candidate.thinking === "string";
+              })
+              .map((block) => block.thinking)
+              .join("\n");
+            if (thinking) options.onTextEvent?.({ type: "thinking_delta", delta: thinking });
+          }
+          if (!streamedTextInMessage) {
+            const text = blocks
+              .filter((block): block is { type: "text"; text: string } => {
+                const candidate = block as { type?: unknown; text?: unknown };
+                return candidate.type === "text" && typeof candidate.text === "string";
+              })
+              .map((block) => block.text)
+              .join("\n");
+            if (text) options.onTextEvent?.({ type: "text_delta", delta: text });
+          }
+        }
+      }
       if (message.type !== "result") continue;
       const accounting = usageFrom(message.modelUsage);
       if (message.subtype !== "success" || message.is_error) {

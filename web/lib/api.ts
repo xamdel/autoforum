@@ -399,11 +399,55 @@ export interface ForumDraft {
   createdAt: string;
 }
 
+export type ChatStep =
+  | {
+      kind: "tool";
+      id: string;
+      toolName: string;
+      label: string;
+      status: "running" | "done" | "error";
+      startedAt: string;
+      finishedAt?: string;
+      durationMs?: number;
+      error?: string;
+    }
+  | {
+      kind: "thinking";
+      id: string;
+      text: string;
+      createdAt: string;
+    }
+  | {
+      kind: "note";
+      id: string;
+      text: string;
+      createdAt: string;
+    };
+
+export type ScribeStreamEvent =
+  | {
+      type: "snapshot";
+      status: "running";
+      startedAt: number;
+      steps: ChatStep[];
+      thinking: string;
+      text: string;
+      activity: { label: string; updatedAt: string } | null;
+    }
+  | { type: "step"; step: ChatStep }
+  | { type: "thinking_delta"; delta: string }
+  | { type: "thinking_reset" }
+  | { type: "text_delta"; delta: string }
+  | { type: "text_reset" }
+  | { type: "activity"; activity: { label: string; updatedAt: string } | null }
+  | { type: "done"; status: "done" | "stopped" | "error" | "idle"; messageId?: number; error?: string };
+
 export interface ChatMessage {
   id: number;
   role: "user" | "assistant" | "system";
   body: string;
   refs: string[];
+  steps?: ChatStep[];
   createdAt: string;
 }
 

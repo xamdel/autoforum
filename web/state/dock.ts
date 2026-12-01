@@ -1,6 +1,5 @@
-// The dock: one column on the right of every page. It holds the Scribe's chat and, beside a thread, whatever was
-// opened from it (a proposal or a result). When both are open they are two tabs of the same column, so
-// opening one never throws the other away. The page reflows beside the dock; nothing floats over what you are reading.
+// The side Inspector dock (proposals and results beside a thread) and the floating Scribe overlay.
+// Keeping them independent means opening Scribe never reflows the forum and never hides an open proposal.
 
 import { currentRoute } from "../lib/router.ts";
 import { createStore, remembered } from "../lib/store.ts";
@@ -9,67 +8,74 @@ export type DockView =
   | { kind: "proposal"; address: string; threadId: number }
   | { kind: "result"; address: string; threadId: number };
 
-/** The Scribe is open by default on the Workspace page and closed elsewhere; each is remembered on its own. */
 export type DockContext = "workspace" | "elsewhere";
 
 interface DockState {
   view: DockView | null;
-  tab: "view" | "scribe";
-  scribe: Record<DockContext, boolean>;
-  /** A dragged width in pixels, or null for the stylesheet's. */
+  /** The side Inspector dock's dragged width in pixels, or null for the stylesheet default. */
   width: number | null;
+  /** Whether the Scribe overlay drawer is open. */
+  scribeOpen: boolean;
+  /** Whether the Scribe overlay drawer is expanded to wide mode. */
+  scribeExpanded: boolean;
+  /** Dragged width of the Scribe drawer in pixels, or null for the stylesheet default. */
+  scribeWidth: number | null;
 }
 
-const SCRIBE_KEY = "autoforum.dock.scribe";
+const SCRIBE_OPEN_KEY = "autoforum.scribe.open";
+const SCRIBE_EXPANDED_KEY = "autoforum.scribe.expanded";
+const SCRIBE_WIDTH_KEY = "autoforum.scribe.width";
 const WIDTH_KEY = "autoforum.dock.width";
+
 export const dock = createStore<DockState>({
   view: null,
-  tab: "scribe",
-  scribe: { workspace: true, elsewhere: false, ...remembered.read<Partial<Record<DockContext, boolean>>>(SCRIBE_KEY, {}) },
   width: remembered.read<number | null>(WIDTH_KEY, null),
+  scribeOpen: remembered.read<boolean>(SCRIBE_OPEN_KEY, false),
+  scribeExpanded: remembered.read<boolean>(SCRIBE_EXPANDED_KEY, false),
+  scribeWidth: remembered.read<number | null>(SCRIBE_WIDTH_KEY, null),
 });
 
 export const dockContext = (): DockContext => (["pages", "workspace"].includes(currentRoute().segments[1] ?? "") ? "workspace" : "elsewhere");
 
-function setScribe(context: DockContext, open: boolean): void {
-  dock.set((state) => {
-    const scribe = { ...state.scribe, [context]: open };
-    remembered.write(SCRIBE_KEY, scribe);
-    return { ...state, scribe, tab: open ? "scribe" : state.view ? "view" : state.tab };
-  });
+function setScribeOpen(open: boolean): void {
+  remembered.write(SCRIBE_OPEN_KEY, open);
+  dock.set((state) => (state.scribeOpen === open ? state : { ...state, scribeOpen: open }));
 }
 
-/** What the dock shows right now, or null when it is closed. */
-export function dockShowing(state: DockState, context: DockContext): "view" | "scribe" | null {
-  const view = context === "workspace" ? null : state.view;
-  const scribe = state.scribe[context];
-  if (view && (state.tab === "view" || !scribe)) return "view";
-  return scribe ? "scribe" : null;
+/** What the side Inspector dock shows right now, or null when it is closed. */
+export function dockShowing(state: DockState, context: DockContext): "view" | null {
+  return context === "workspace" ? null : state.view ? "view" : null;
 }
 
-/** On small screens a full-width dock would cover the draft we just opened. */
+/** On small screens the floating overlay would cover the draft we just opened. */
 export function revealForumDraft(): void {
   if (!window.matchMedia("(max-width: 900px)").matches) return;
   closeDockView();
-  setScribe("elsewhere", false);
+  setScribeOpen(false);
 }
 
-export const showScribe = () => setScribe(dockContext(), true);
-export const hideScribe = () => setScribe(dockContext(), false);
+export const showScribe = () => setScribeOpen(true);
+export const hideScribe = () => setScribeOpen(false);
+export const toggleScribe = () => setScribeOpen(!dock.get().scribeOpen);
 
-/** The header's button and Ctrl+J: bring the Scribe forward, or put it away if it is already in front. */
-export function toggleScribe(): void {
-  const context = dockContext();
-  setScribe(context, dockShowing(dock.get(), context) !== "scribe");
+export function toggleScribeExpanded(): void {
+  const next = !dock.get().scribeExpanded;
+  remembered.write(SCRIBE_EXPANDED_KEY, next);
+  dock.set((state) => ({ ...state, scribeExpanded: next }));
 }
 
-export const selectDockTab = (tab: "view" | "scribe") => dock.set((state) => ({ ...state, tab }));
-export const closeDockView = () => dock.set((state) => (state.view ? { ...state, view: null, tab: "scribe" } : state));
+export function setScribeWidth(width: number | null): void {
+  const clamped = width === null ? null : Math.round(Math.max(360, Math.min(width, window.innerWidth - 32)));
+  remembered.write(SCRIBE_WIDTH_KEY, clamped);
+  dock.set((state) => ({ ...state, scribeWidth: clamped }));
+}
+
+export const closeDockView = () => dock.set((state) => (state.view ? { ...state, view: null } : state));
 export const sameView = (a: DockView | null, b: DockView | null) => JSON.stringify(a) === JSON.stringify(b);
 
 /** Opens something from a thread beside it. Opening what is already in front closes it. */
 export function openDockView(view: DockView): void {
-  dock.set((state) => (sameView(state.view, view) && state.tab === "view" ? { ...state, view: null, tab: "scribe" } : { ...state, view, tab: "view" }));
+  dock.set((state) => (sameView(state.view, view) ? { ...state, view: null } : { ...state, view }));
 }
 
 export function setDockWidth(width: number | null): void {

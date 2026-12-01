@@ -9,7 +9,7 @@ import { api, type Project } from "../lib/api.ts";
 import { clearQueries, invalidate } from "../lib/query.ts";
 import { link, navigate, path, useRoute } from "../lib/router.ts";
 import { flashFailure, icons, Modal, Popover } from "../components/ui.tsx";
-import { dock, dockShowing, toggleScribe, type DockContext } from "../state/dock.ts";
+import { dock, toggleScribe } from "../state/dock.ts";
 import { startTour } from "../state/onboarding.ts";
 import { useProject } from "../state/project.tsx";
 import { keys, useConversations } from "../state/queries.ts";
@@ -29,22 +29,22 @@ export const BrandMark = ({ className = "brand-mark" }: { className?: string }) 
   </svg>
 );
 
-function ScribeButton({ context, busy }: { context: DockContext; busy: boolean }) {
+function ScribeButton({ busy }: { busy: boolean }) {
   const { projectId } = useProject();
-  const on = dockShowing(dock.use(), context) === "scribe";
+  const on = dock.use().scribeOpen;
   const unread = Object.values(chat.use().unread).some((project) => project === projectId);
   return (
     <button
       type="button"
-      className={`cluster-btn ${on ? "on" : ""}`}
+      className={`cluster-btn scribe-trigger ${on ? "on" : ""}`}
       data-tour="scribe"
       aria-pressed={on}
-      title={`The Scribe, beside the page (Ctrl+J)${busy ? " · working" : unread ? " · it has replied" : ""}`}
+      title={`The Scribe (Ctrl+J)${busy ? " · working" : unread ? " · it has replied" : ""}`}
       onClick={toggleScribe}
     >
       {icons.quill}
       <span>Scribe</span>
-      {busy ? <span className="mark-dot busy" /> : unread ? <span className="mark-dot unread" /> : null}
+      {busy ? <span className="mark-dot busy" /> : unread && !on ? <span className="mark-dot unread" /> : null}
     </button>
   );
 }
@@ -79,7 +79,7 @@ function NewProject({ onClose }: { onClose(): void }) {
   );
 }
 
-export function Header({ page, context }: { page: string; context: DockContext }) {
+export function Header({ page }: { page: string }) {
   const { user, isOwner, projectId, projects } = useProject();
   const route = useRoute();
   const conversations = useConversations(projectId, true);
@@ -151,7 +151,7 @@ export function Header({ page, context }: { page: string; context: DockContext }
       >
         <input type="search" aria-label="Search this project" placeholder="Search threads, posts, sources, results…" value={query} onChange={(event) => setQuery(event.target.value)} />
       </form>
-      <ScribeButton context={context} busy={scribeBusy} />
+      <ScribeButton busy={scribeBusy} />
       <Popover
         label="Account"
         className="menu"

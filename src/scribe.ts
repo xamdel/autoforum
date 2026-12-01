@@ -30,7 +30,12 @@ import {
 } from "./forum/scribe-publish.ts";
 import { searchForum } from "./forum/queries.ts";
 import { readWorkspaceGuide } from "./guides/index.ts";
-import { runClaudeScribe, type ClaudeCompatibleTool, type ClaudeToolActivity } from "./model-adapters/claude-code.ts";
+import {
+  runClaudeScribe,
+  type ClaudeCompatibleTool,
+  type ClaudeTextEvent,
+  type ClaudeToolActivity,
+} from "./model-adapters/claude-code.ts";
 import { piModelRuntime } from "./model-adapters/pi.ts";
 import type { ServiceAccess } from "./service-access/services.ts";
 import { buildMemberScribeSystemPrompt, buildScribeSystemPrompt, summarizeAgentPersona } from "./prompts.ts";
@@ -69,6 +74,53 @@ export interface ScribeSelection {
 }
 
 export type ScribeToolActivity = ClaudeToolActivity;
+export type ScribeTextEvent = ClaudeTextEvent;
+
+function toolFailureFromResult(toolName: string, result: unknown, isError: boolean): { isError: boolean; error?: string } {
+  if (isError) return { isError: true, error: toolErrorText(result) };
+  if (toolName !== "run_workspace_command" || !result || typeof result !== "object") return { isError: false };
+  const content = (result as { content?: unknown }).content;
+  if (!Array.isArray(content)) return { isError: false };
+  const first = content[0] as { type?: unknown; text?: unknown } | undefined;
+  if (first?.type !== "text" || typeof first.text !== "string") return { isError: false };
+  try {
+    const parsed = JSON.parse(first.text) as { exitCode?: unknown; stderr?: unknown; stdout?: unknown };
+    if (typeof parsed.exitCode !== "number" || parsed.exitCode === 0) return { isError: false };
+    const detail = (typeof parsed.stderr === "string" && parsed.stderr.trim()
+      ? parsed.stderr.trim()
+      : typeof parsed.stdout === "string" ? parsed.stdout.trim() : "")
+      .split(/\r?\n/, 1)[0]
+      ?.trim();
+    return {
+      isError: true,
+      error: detail ? `exit ${parsed.exitCode}: ${detail}` : `exit ${parsed.exitCode}`,
+    };
+  } catch {
+    return { isError: false };
+  }
+}
+
+function toolErrorText(result: unknown): string | undefined {
+  if (typeof result === "string" && result.trim()) return result.trim();
+  if (result instanceof Error && result.message.trim()) return result.message.trim();
+  if (result && typeof result === "object") {
+    const content = (result as { content?: unknown }).content;
+    if (Array.isArray(content)) {
+      const text = content
+        .filter((block): block is { type: "text"; text: string } => {
+          const candidate = block as { type?: unknown; text?: unknown };
+          return candidate.type === "text" && typeof candidate.text === "string";
+        })
+        .map((block) => block.text.trim())
+        .filter(Boolean)
+        .join(" ");
+      if (text) return text;
+    }
+    const message = (result as { message?: unknown }).message;
+    if (typeof message === "string" && message.trim()) return message.trim();
+  }
+  return undefined;
+}
 
 function bounded(value: string, limit: number): string {
   return value.length <= limit ? value : `${value.slice(0, limit)}\n[message truncated]`;
@@ -267,6 +319,7 @@ export async function runScribe(
   preparePages?: (project: ProjectSandboxIdentity) => Promise<unknown>,
   forumContext: { thread?: string; anchor?: string | null; subforum?: string; draftId?: number } = {},
   enqueueTurns: EnqueueAgentTurns = async () => undefined,
+  onTextEvent?: (event: ScribeTextEvent) => void,
 ): Promise<{
   text: string;
   drafts: PendingForumDraft[];
@@ -683,6 +736,7 @@ export async function runScribe(
         tools: scribeTools as unknown as ClaudeCompatibleTool[],
         abortController: replyAbort,
         onToolActivity,
+        onTextEvent,
         onEvent: (message) => log(agentLog, "scribe.event", { conversationId, harness: "claude-code", message }),
       });
       if (externalSignal?.aborted) throw new Error("scribe_stopped");
@@ -730,14 +784,41 @@ export async function runScribe(
     sessionManager: SessionManager.inMemory(process.cwd()),
     settingsManager,
   });
+  let sawTextBlockInMessage = false;
+  let sawThinkingBlockInMessage = false;
   const unsubscribe = session.subscribe((event) => {
     const entry = eventForLog(event);
     if (entry) log(agentLog, "scribe.event", { conversationId, ...entry });
-    if (event.type === "tool_execution_start") {
+    if (event.type === "message_start") {
+      if ((event.message as { role?: string } | undefined)?.role === "assistant") {
+        sawTextBlockInMessage = false;
+        sawThinkingBlockInMessage = false;
+        onTextEvent?.({ type: "thinking_reset" });
+        onTextEvent?.({ type: "text_reset" });
+      }
+    } else if (event.type === "message_update") {
+      if (event.assistantMessageEvent.type === "text_start") {
+        if (sawTextBlockInMessage) onTextEvent?.({ type: "text_delta", delta: "\n" });
+        sawTextBlockInMessage = true;
+      } else if (event.assistantMessageEvent.type === "text_delta" && event.assistantMessageEvent.delta) {
+        onTextEvent?.({ type: "text_delta", delta: event.assistantMessageEvent.delta });
+      } else if (event.assistantMessageEvent.type === "thinking_start") {
+        if (sawThinkingBlockInMessage) onTextEvent?.({ type: "thinking_delta", delta: "\n" });
+        sawThinkingBlockInMessage = true;
+      } else if (event.assistantMessageEvent.type === "thinking_delta" && event.assistantMessageEvent.delta) {
+        onTextEvent?.({ type: "thinking_delta", delta: event.assistantMessageEvent.delta });
+      }
+    } else if (event.type === "tool_execution_start") {
       onToolActivity?.({ phase: "start", callId: event.toolCallId, toolName: event.toolName, input: event.args });
-    }
-    if (event.type === "tool_execution_end") {
-      onToolActivity?.({ phase: "end", callId: event.toolCallId, toolName: event.toolName });
+    } else if (event.type === "tool_execution_end") {
+      const outcome = toolFailureFromResult(event.toolName, event.result, Boolean(event.isError));
+      onToolActivity?.({
+        phase: "end",
+        callId: event.toolCallId,
+        toolName: event.toolName,
+        isError: outcome.isError,
+        ...(outcome.error !== undefined ? { error: outcome.error } : {}),
+      });
     }
   });
   const abortSession = () => {

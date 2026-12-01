@@ -315,6 +315,31 @@ export const conversations = pgTable("conversation", {
   check("conversation_status_check", sql`${table.status} in ('idle', 'running')`),
 ]);
 
+export type MessageStep =
+  | {
+      kind: "tool";
+      id: string;
+      toolName: string;
+      label: string;
+      status: "running" | "done" | "error";
+      startedAt: string;
+      finishedAt?: string;
+      durationMs?: number;
+      error?: string;
+    }
+  | {
+      kind: "thinking";
+      id: string;
+      text: string;
+      createdAt: string;
+    }
+  | {
+      kind: "note";
+      id: string;
+      text: string;
+      createdAt: string;
+    };
+
 export const messages = pgTable("message", {
   rowId: id("row_id").primaryKey().generatedAlwaysAsIdentity(),
   projectId: id("project_id").notNull().references(() => projects.rowId, { onDelete: "cascade" }),
@@ -323,6 +348,7 @@ export const messages = pgTable("message", {
   role: text("role").notNull(),
   body: text("body").notNull(),
   refs: text("refs").array().notNull().default(sql`'{}'::text[]`),
+  steps: jsonb("steps").$type<MessageStep[]>().notNull().default([]),
   createdAt: time("created_at").notNull().defaultNow(),
 }, (table) => [
   index("message_conversation_created_idx").on(table.conversationId, table.createdAt),

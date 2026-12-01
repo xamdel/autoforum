@@ -41,7 +41,7 @@ function Header(scene: Scene) {
       <div className={`search-box${ring(scene, "search")}`}>
         <input type="search" placeholder="Search threads, posts, sources, results…" readOnly tabIndex={-1} />
       </div>
-      <button type="button" className={`cluster-btn${ring(scene, "scribe")}`} tabIndex={-1}>{icons.quill}<span>Scribe</span></button>
+      <button type="button" className={`cluster-btn scribe-trigger${ring(scene, "scribe")}`} tabIndex={-1}>{icons.quill}<span>Scribe</span></button>
       <button type="button" className={`cluster-btn identity${ring(scene, "account")}`} tabIndex={-1}><span>@{scene.handle}</span>{icons.chevron}</button>
     </div>
   );

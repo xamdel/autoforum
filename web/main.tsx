@@ -15,6 +15,7 @@ import { Empty, Failure, flashFailure, Loading, Notices, notify } from "./compon
 import { BrandMark, Header } from "./chrome/Header.tsx";
 import { Dock } from "./chrome/Dock.tsx";
 import { Onboarding } from "./chrome/Onboarding.tsx";
+import { ScribeOverlay } from "./chrome/ScribeOverlay.tsx";
 import { api, onUnauthorized, type AgentTurn, type Project, type User } from "./lib/api.ts";
 import { describeError } from "./lib/format.ts";
 import { clearQueries, invalidate } from "./lib/query.ts";
@@ -255,7 +256,7 @@ function Shell({ user, projects, project }: { user: User; projects: Project[]; p
 
   return (
     <ProjectContext.Provider value={value}>
-      <Header page={page} context={context} />
+      <Header page={page} />
       <div className="shell">
         <main
           id="page"
@@ -267,6 +268,7 @@ function Shell({ user, projects, project }: { user: User; projects: Project[]; p
           <Suspense fallback={<Loading />}>{content}</Suspense>
         </main>
         <Dock context={context} />
+        <ScribeOverlay />
       </div>
       <AddressCard />
       <Onboarding />
