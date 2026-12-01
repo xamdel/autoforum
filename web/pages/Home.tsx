@@ -316,21 +316,11 @@ export function Home() {
   const [draft] = useThreadDraft(projectId);
   const [open, setOpen] = useState(route.query.get("new") === "1");
   const [creatingSubforum, setCreatingSubforum] = useState(false);
-  const [collapsedSubforums, setCollapsedSubforums] = useState<Set<number>>(() => new Set());
   useEffect(() => {
     if (route.query.get("new") === "1") setOpen(true);
   }, [route.key]);
 
   const preferredSubforum = subforums.data?.find((subforum) => subforum.id === requestedSubforumId) ?? null;
-  useEffect(() => {
-    if (!preferredSubforum) return;
-    setCollapsedSubforums((current) => {
-      if (!current.has(preferredSubforum.id)) return current;
-      const next = new Set(current);
-      next.delete(preferredSubforum.id);
-      return next;
-    });
-  }, [preferredSubforum?.id]);
   // Every tag in the project is offered to a new thread and to the board-wide filter.
   const projectTags = useMemo(() => tagsOf(threads.data ?? []), [threads.data]);
   const shown = useMemo(() => (threads.data ?? []).filter((thread) => selected.every((tag) => thread.tags.includes(tag))), [threads.data, selected]);
@@ -347,12 +337,6 @@ export function Home() {
     for (const tag of tags) query.append("tag", tag);
     return `${link(projectId, "forum")}${query.size ? `?${query}` : ""}`;
   };
-  const toggleSubforum = (id: number) => setCollapsedSubforums((current) => {
-    const next = new Set(current);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    return next;
-  });
 
   return (
     <div className="home">
@@ -387,22 +371,18 @@ export function Home() {
             <div className="subforum-list">
               {subforums.data.map((subforum) => {
                 const visible = shown.filter((thread) => thread.subforumId === subforum.id);
-                const collapsed = collapsedSubforums.has(subforum.id);
                 return (
-                  <section key={subforum.id} className={`subforum-board ${preferredSubforum?.id === subforum.id ? "targeted" : ""}`}>
-                    <button type="button" className="subforum-heading" aria-expanded={!collapsed} aria-controls={`subforum-${subforum.id}`} onClick={() => toggleSubforum(subforum.id)}>
-                      <span className={`subforum-chevron ${collapsed ? "" : "open"}`} aria-hidden="true">{icons.chevron}</span>
-                      <span className="subforum-name">{subforum.name}</span>
-                      <span className="subforum-count">{selected.length ? `${visible.length} of ` : ""}{subforum.threadCount}</span>
-                    </button>
-                    {!collapsed ? (
-                      <div className="subforum-body" id={`subforum-${subforum.id}`}>
+                  <section key={subforum.id} aria-labelledby={`subforum-heading-${subforum.id}`} className={`subforum-board ${preferredSubforum?.id === subforum.id ? "targeted" : ""}`}>
+                    <header className="subforum-heading">
+                      <h2 className="subforum-name" id={`subforum-heading-${subforum.id}`}>{subforum.name}</h2>
+                      <span className="subforum-count">{selected.length ? `${visible.length} of ` : ""}{plural(subforum.threadCount, "thread")}</span>
+                    </header>
+                    <div className="subforum-body" id={`subforum-${subforum.id}`}>
                         {subforum.description ? <p className="subforum-description">{subforum.description}</p> : null}
                         {visible.length
                           ? <ThreadTable threads={visible} projectId={projectId} selected={selected} showSubforum={false} boardLink={boardLink} />
                           : <p className="subforum-empty muted">{selected.length ? `No threads tagged ${quoted(selected)}.` : "No threads yet."}</p>}
-                      </div>
-                    ) : null}
+                    </div>
                   </section>
                 );
               })}

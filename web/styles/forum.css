@@ -13,30 +13,30 @@
 .popover.members-popover { width: 17rem; }
 .members-popover .member-roll { margin-top: 0.4rem; }
 
-/* Subforums: one collapsible board after another. */
-.subforum-list { display: grid; gap: 0.9rem; margin-top: 0.9rem; }
+/* Subforums: permanently visible boards with a clear title band and table headings. */
+.subforum-list { display: grid; gap: 1.1rem; margin-top: 0.9rem; }
 .subforum-board { border: 1px solid var(--stone); border-radius: var(--radius); background: var(--marble-2); box-shadow: var(--shadow); overflow: hidden; }
-.subforum-board.targeted { border-color: var(--gold); }
-.subforum-heading { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0.55rem; width: 100%; padding: 0.6rem 0.9rem; border: 0; border-radius: 0; background: #f2eadb; color: var(--ink); text-align: left; }
-.subforum-heading:hover { background: var(--gold-soft); }
-.subforum-name { font-family: var(--display); font-variant: small-caps; letter-spacing: 0.05em; font-size: 1.08rem; font-weight: 600; }
-.subforum-count { color: var(--muted); font-size: 0.78rem; font-variant-numeric: tabular-nums; }
-.subforum-chevron { display: inline-flex; color: var(--muted); transition: transform 0.12s; }
-.subforum-chevron.open { transform: rotate(180deg); }
-.subforum-chevron svg { width: 14px; height: 14px; }
-.subforum-body { border-top: 1px solid var(--stone); background: var(--marble); }
-.subforum-description { margin: 0; padding: 0.65rem 0.9rem 0; color: var(--muted); }
+.subforum-board.targeted { border-color: var(--gold); outline: 1px solid var(--gold); }
+/* One step lighter than the header's gradient (shell.css): a thin dark band boxed in by marble reads darker than the
+   full-width header, so the same colours would look heavier here. */
+.subforum-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.75rem; padding: 0.6rem 0.9rem; background: linear-gradient(180deg, #5a3527, #4a2b20); color: #f0d79a; }
+.subforum-name { margin: 0; padding: 0; border: 0; color: inherit; font-size: 1.12rem; letter-spacing: 0.04em; text-wrap: wrap; overflow-wrap: anywhere; }
+.subforum-count { color: inherit; font-size: 0.82rem; font-variant-numeric: tabular-nums; }
+.subforum-body { background: var(--marble); }
+.subforum-description { margin: 0; padding: 0.55rem 0.9rem; color: var(--ink-soft); }
 .subforum-empty { margin: 0; padding: 0.8rem 0.9rem; }
-.subforum-body table.threads { margin-top: 0.55rem; border-width: 1px 0 0; box-shadow: none; }
+.subforum-body table.threads { margin-top: 0; border-width: 0; box-shadow: none; }
+.subforum-description + table.threads { border-top: 1px solid var(--stone); }
 .subforum-mark { margin-left: 0.15rem; color: var(--lapis); font-variant: small-caps; letter-spacing: 0.04em; }
 .new-subforum { display: grid; grid-template-columns: minmax(10rem, 0.6fr) minmax(14rem, 1fr); gap: 0.7rem; margin-bottom: 1rem; }
 .new-subforum .row { grid-column: 1 / -1; }
 .tag-filter { margin: 0.9rem 0; }
 .chips-clear { margin-left: 0.35rem; }
 table.threads { width: 100%; border-collapse: collapse; background: var(--marble); border: 1px solid var(--stone); box-shadow: var(--shadow); margin-top: 0.9rem; }
-table.threads th { text-align: left; font-size: 0.74rem; color: var(--muted); font-weight: 600; padding: 0.5rem 0.9rem; border-bottom: 1px solid var(--stone); background: #f2eadb; text-transform: uppercase; letter-spacing: 0.12em; }
+table.threads th { text-align: left; font-size: 0.78rem; color: var(--ink-soft); font-weight: 600; padding: 0.4rem 0.9rem; border-bottom: 1px solid var(--stone-dark); background: var(--travertine); text-transform: uppercase; letter-spacing: 0.08em; }
 table.threads td { padding: 0.65rem 0.9rem; border-bottom: 1px solid #e7dcc8; vertical-align: top; }
 table.threads tbody tr:last-child td { border-bottom: 0; }
+table.threads tbody tr:nth-child(even) td { background: var(--marble-2); }
 table.threads tbody tr:hover td { background: #fcf8ef; }
 table.threads tr.pinned td { background: #faf4e6; }
 table.threads .num { text-align: right; font-variant-numeric: tabular-nums; width: 5rem; }
